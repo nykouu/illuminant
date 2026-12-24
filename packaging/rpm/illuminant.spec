@@ -28,7 +28,13 @@ BuildRequires:  pkgconfig(gtk4) >= 4.12
 BuildRequires:  pkgconfig(libadwaita-1) >= 1.5
 BuildRequires:  pkgconfig(gstreamer-1.0) >= 1.20
 BuildRequires:  pkgconfig(gstreamer-app-1.0) >= 1.20
+# (openSUSE answers pkgconfig(openssl) with LibreSSL, which can't do the
+# pre-shared keys that Philips Hue needs)
+%if 0%{?suse_version}
+BuildRequires:  libopenssl-devel
+%else
 BuildRequires:  pkgconfig(openssl)
+%endif
 BuildRequires:  pkgconfig(hidapi-hidraw)
 BuildRequires:  pkgconfig(libusb-1.0)
 BuildRequires:  desktop-file-utils
