@@ -1,0 +1,221 @@
+//! Moving pictures as a light source: stored films and live images.
+
+use crate::effect::{Look, Point};
+use illuminant_client::Rgb;
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+use std::{fs, io};
+
+const MAGIC: &[u8; 8] = b"ILFILM01";
+
+/// Three bytes per pixel, rows from the top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<u8>,
+}
+
+impl Picture {
+    pub fn black(w: usize, h: usize) -> Picture {
+        Picture { w, h, rgb: vec![0; w * h * 3] }
+    }
+}
+
+/// Smoothly interpolated colour, with the picture stretched over the canvas.
+fn sample(w: usize, h: usize, rgb: &[u8], p: Point) -> [f32; 3] {
+    let x = (p.x.clamp(0.0, 1.0) * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+    let y = (p.y.clamp(0.0, 1.0) * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (x.fract(), y.fract());
+    std::array::from_fn(|c| {
+        let at = |x: usize, y: usize| rgb[(y * w + x) * 3 + c] as f32;
+        let top = at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx;
+        let bottom = at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx;
+        top * (1.0 - fy) + bottom * fy
+    })
+}
+
+fn to_rgb(c: [f32; 3]) -> Rgb {
+    Rgb(c[0].round() as u8, c[1].round() as u8, c[2].round() as u8)
+}
+
+/// A short, tiny video that repeats. Kept uncompressed, so any moment is
+/// available at once and playing it costs next to nothing.
+#[derive(Debug, PartialEq)]
+pub struct Film {
+    w: usize,
+    h: usize,
+    fps: f32,
+    frames: Vec<u8>,
+}
+
+impl Film {
+    /// `None` unless there is at least one whole frame.
+    pub fn new(w: usize, h: usize, fps: f32, mut frames: Vec<u8>) -> Option<Film> {
+        let size = w.checked_mul(h)?.checked_mul(3)?;
+        if size == 0 || frames.len() < size || !(0.1..=240.0).contains(&fps) {
+            return None;
+        }
+        frames.truncate(frames.len() / size * size);
+        Some(Film { w, h, fps, frames })
+    }
+
+    fn size(&self) -> usize {
+        self.w * self.h * 3
+    }
+    pub fn len(&self) -> usize {
+        self.frames.len() / self.size()
+    }
+    /// A film has at least one frame.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+    pub fn seconds(&self) -> f32 {
+        self.len() as f32 / self.fps
+    }
+    fn frame(&self, n: usize) -> &[u8] {
+        &self.frames[n * self.size()..][..self.size()]
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut out = MAGIC.to_vec();
+        out.extend((self.w as u32).to_le_bytes());
+        out.extend((self.h as u32).to_le_bytes());
+        out.extend(self.fps.to_le_bytes());
+        out.extend(&self.frames);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, out)
+    }
+
+    pub fn load(path: &Path) -> io::Result<Film> {
+        Film::read(path, usize::MAX)
+    }
+
+    /// Only the beginning, for thumbnails.
+    pub fn load_start(path: &Path, frames: usize) -> io::Result<Film> {
+        Film::read(path, frames)
+    }
+
+    fn read(path: &Path, frames: usize) -> io::Result<Film> {
+        let mut file = fs::File::open(path)?;
+        let mut data = vec![];
+        file.by_ref().take(20).read_to_end(&mut data)?;
+        let bad = || io::Error::new(io::ErrorKind::InvalidData, "not an Illuminant film");
+        if data.len() < 20 || &data[..8] != MAGIC {
+            return Err(bad());
+        }
+        let word = |i: usize| <[u8; 4]>::try_from(&data[i..i + 4]).unwrap();
+        let (w, h, fps) = (u32::from_le_bytes(word(8)), u32::from_le_bytes(word(12)), f32::from_le_bytes(word(16)));
+        data.clear();
+        let limit = (w as u64 * h as u64).saturating_mul(3).saturating_mul(frames as u64);
+        file.take(limit).read_to_end(&mut data)?;
+        Film::new(w as usize, h as usize, fps, data).ok_or_else(bad)
+    }
+}
+
+/// An image that something else keeps redrawing, like a shader.
+#[derive(Debug)]
+pub struct Live(RwLock<Arc<Picture>>);
+
+impl Live {
+    pub fn new(p: Picture) -> Live {
+        Live(RwLock::new(Arc::new(p)))
+    }
+    pub fn set(&self, p: Picture) {
+        *self.0.write().unwrap() = Arc::new(p);
+    }
+    pub fn get(&self) -> Arc<Picture> {
+        self.0.read().unwrap().clone()
+    }
+}
+
+/// Where the light comes from.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Look(Look),
+    Film(Arc<Film>),
+    Live(Arc<Live>),
+}
+
+impl Source {
+    /// Fixes one moment, so that every light in a frame agrees.
+    pub fn at_time(&self, t: f32) -> Moment<'_> {
+        match self {
+            Source::Look(look) => Moment::Look(look, t),
+            Source::Film(film) => {
+                let position = (t * film.fps).rem_euclid(film.len() as f32);
+                let first = (position as usize).min(film.len() - 1);
+                Moment::Film(film, first, (first + 1) % film.len(), position.fract())
+            }
+            Source::Live(live) => Moment::Live(live.get()),
+        }
+    }
+}
+
+impl From<Look> for Source {
+    fn from(look: Look) -> Source {
+        Source::Look(look)
+    }
+}
+
+pub enum Moment<'a> {
+    Look(&'a Look, f32),
+    /// Two neighbouring frames and how far along between them.
+    Film(&'a Film, usize, usize, f32),
+    Live(Arc<Picture>),
+}
+
+impl Moment<'_> {
+    pub fn at(&self, p: Point) -> Rgb {
+        match self {
+            Moment::Look(look, t) => look.at(p, *t),
+            Moment::Film(f, a, b, mix) => {
+                let (a, b) = (sample(f.w, f.h, f.frame(*a), p), sample(f.w, f.h, f.frame(*b), p));
+                to_rgb(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * mix))
+            }
+            Moment::Live(pic) => to_rgb(sample(pic.w, pic.h, &pic.rgb, p)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn film() -> Film {
+        // Two frames of 2x1: red|green, then blue|blue. The extra byte is dropped.
+        Film::new(2, 1, 10.0, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 7]).unwrap()
+    }
+
+    #[test]
+    fn film_plays_blends_and_repeats() {
+        let source = Source::Film(Arc::new(film()));
+        let left = Point { x: 0.0, y: 0.5 };
+        assert_eq!(source.at_time(0.0).at(left), Rgb(255, 0, 0));
+        assert_eq!(source.at_time(0.0).at(Point { x: 1.0, y: 0.5 }), Rgb(0, 255, 0));
+        assert_eq!(source.at_time(0.1).at(left), Rgb(0, 0, 255));
+        assert_eq!(source.at_time(0.05).at(left), Rgb(128, 0, 128));
+        assert_eq!(source.at_time(0.2).at(left), Rgb(255, 0, 0));
+        for i in 0..1000 {
+            source.at_time(i as f32 * 14.39).at(left);
+        }
+    }
+
+    #[test]
+    fn film_survives_saving() {
+        let path = std::env::temp_dir().join(format!("illuminant-{}.film", std::process::id()));
+        film().save(&path).unwrap();
+        assert_eq!(Film::load(&path).unwrap(), film());
+        assert_eq!(Film::load_start(&path, 1).unwrap().len(), 1);
+        fs::write(&path, b"something else entirely").unwrap();
+        assert!(Film::load(&path).is_err());
+        fs::remove_file(path).unwrap();
+        assert!(Film::new(2, 1, 10.0, vec![1; 5]).is_none());
+        assert!(Film::new(usize::MAX, 9, 10.0, vec![1; 5]).is_none());
+    }
+}

@@ -1,0 +1,117 @@
+# Illuminant
+
+One lighting effect across all your RGB devices. Built on
+[OpenRGB](https://openrgb.org), with a GTK 4 and libadwaita interface.
+
+Early version: Effects (including your own videos, pictures and shaders),
+Layout, Devices, network lights, Scenes, profiles and the tray icon work.
+Screen (ambilight) is still to come.
+
+## Install
+
+Each release on https://github.com/nykouu/illuminant/releases has packages for
+Arch, Debian and Ubuntu, Fedora, openSUSE, a Flatpak and an AppImage. All of
+them bring OpenRGB along.
+
+The native packages also set up access to the lighting devices in your
+computer. The Flatpak and the AppImage ask for your password once, on the first
+start, to do that.
+
+The Flatpak takes over the settings of an Illuminant or OpenRGB outside of
+Flatpak. It can run commands on the system, which it uses for the password
+prompt and to notice running games and programs that a sandbox can't see.
+
+### From the source code
+
+Needs Rust, GTK 4.12, libadwaita 1.5, OpenSSL and GStreamer 1.20 with its base
+libraries. For videos also GStreamer's good and libav plugins, or `ffmpeg`.
+
+```bash
+openrgb/build.sh                      # Illuminant's OpenRGB, to ~/.local/lib/illuminant
+scripts/install-local.sh              # the app, to ~/.local
+scripts/install-local.sh --remove
+cargo run --release -p illuminant     # or run it from here
+packaging/flatpak/build.sh            # or build and install the Flatpak
+```
+
+[`packaging/README.md`](packaging/README.md) says how the packages are made and
+released.
+
+`illuminant --background` starts the lights without a window. Settings are in
+`~/.config/illuminant/settings.json`.
+
+## OpenRGB
+
+`openrgb/` builds OpenRGB 1.1 as a plain server, without its windows and Qt.
+`illuminant.patch` changes two things:
+
+- Lian Li Uni Hub SL Infinity: shorter packets, and only for what changed. The
+  Fast Updates switch on the hub's page goes back to the original behaviour
+- Frames that arrive while a device's queue falls asleep are no longer held up
+
+Illuminant uses its own copy if there is one, otherwise the installed OpenRGB.
+OpenRGB is started in the background when it isn't running, and stopped again
+on quit. An OpenRGB that is already open is used as it is, so its SDK server
+has to be on. Preferences has a switch for this.
+
+## Network lights
+
+Under Devices. They don't go through OpenRGB.
+
+| | How it connects | Updates |
+|---|---|---|
+| WLED | DDP. Strips and matrices | 40 a second |
+| Govee | LAN Control, to be switched on in the Govee app. Single segments on models that support it | 25, or 8 without segments |
+| Nanoleaf | After holding the power button. Panels keep their real places | 10 |
+| Philips Hue | After pressing the bridge's button. Entertainment areas, or all lights one by one | 25, or 10 lights a second |
+
+All of them go back to what they showed before when Illuminant quits. Keys for
+Nanoleaf and Hue are in the settings file, which only you can read.
+
+## Custom effects
+
+Use the Custom tile on the Effects page, or drop files onto the page.
+
+- Videos and pictures are cropped to fill the canvas and stored as tiny films
+  (48 by 36 pixels, up to 3 minutes), so the original can move or go away
+- Shaders can be Shadertoy's single-pass kind (`mainImage`) or plain GLSL with
+  `time`/`u_time` and `resolution`/`u_resolution`. All `iChannel` inputs are
+  noise. `uniform vec3 iColors[3]` is there already and holds the colors picked
+  in the app
+
+They are kept in `~/.local/share/illuminant/effects`.
+
+## Profiles
+
+Under Scenes. A profile turns on a scene, or the lights off, while a game or
+program runs or at a time of day, then goes back to the lighting from before.
+Anything changed by hand in the meantime stays. Games and programs go before
+times, otherwise the first profile in the list wins.
+
+Programs are found in `/proc`, every 3 seconds and only while a profile needs
+it. "Any game" means started by Steam, Heroic, Lutris or Prism Launcher.
+
+## A device updates slowly
+
+`illuminant-cli timing DEVICE` measures how long one update takes, with
+`illuminant-cli list` for the device numbers. Close Illuminant first, but have
+an OpenRGB server running (`~/.local/lib/illuminant/openrgb --server`).
+
+## Layout of the code
+
+- `crates/client`: OpenRGB SDK client (protocol 6), with hotplug and acknowledgements
+- `crates/engine`: effects, device shapes, per-device pacing, settings. No GTK
+- `crates/network`: WLED, Govee, Nanoleaf and Hue. No GTK
+- `crates/app`: the app
+- `crates/cli`: `illuminant-cli`, for testing effects and mapping LEDs
+- `openrgb`: what turns OpenRGB into the copy Illuminant brings along
+- `packaging`: packages and releases
+
+Effects are streamed and never saved to a device's memory. Devices without a
+"Direct" or "Custom" per-LED mode are skipped. On quit, the lighting from
+before comes back.
+
+```bash
+cargo test --workspace
+cargo test -p illuminant-engine -- --ignored   # changes the lights for a moment
+```

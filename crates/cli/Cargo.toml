@@ -1,0 +1,11 @@
+[package]
+name = "illuminant-cli"
+description = "Test RGB effects and devices from a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+illuminant-client = { path = "../client" }
+illuminant-engine = { path = "../engine" }
+ctrlc = { version = "3", features = ["termination"] }

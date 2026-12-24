@@ -1,0 +1,16 @@
+[package]
+name = "illuminant-network"
+description = "Lights on the local network: WLED, Govee, Nanoleaf and Philips Hue. No GTK in here."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+illuminant-client = { path = "../client" }
+illuminant-engine = { path = "../engine" }
+base64 = "0.23.1"
+mdns-sd = { version = "0.23.1", default-features = false }
+openssl = "0.10.83"
+serde_json = "1.0.157"
+socket2 = "0.6"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }

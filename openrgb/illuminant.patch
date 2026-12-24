@@ -1,0 +1,199 @@
+diff --git a/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.cpp b/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.cpp
+index 3144deb..e480829 100644
+--- a/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.cpp
++++ b/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.cpp
+@@ -12,6 +12,7 @@
+ |   SPDX-License-Identifier: GPL-2.0-or-later               |
+ \*---------------------------------------------------------*/
+ 
++#include <stdlib.h>
+ #include <string.h>
+ #include "LianLiUniHubSLInfinityController.h"
+ #include "StringUtils.h"
+@@ -23,6 +24,13 @@ LianLiUniHubSLInfinityController::LianLiUniHubSLInfinityController(hid_device* d
+     dev             = dev_handle;
+     location        = path;
+     name            = dev_name;
++
++    /*---------------------------------------------------------*\
++    | Illuminant: ILLUMINANT_HUB=safe goes back to the timing   |
++    | and packets of the original driver                        |
++    \*---------------------------------------------------------*/
++    const char * setting = getenv("ILLUMINANT_HUB");
++    fast            = (setting == NULL) || (strcmp(setting, "safe") != 0);
+ }
+ 
+ LianLiUniHubSLInfinityController::~LianLiUniHubSLInfinityController()
+@@ -92,6 +100,13 @@ void LianLiUniHubSLInfinityController::SetChannelLEDs(unsigned char channel, RGB
+         return;     // Do nothing, channel isn't in use
+     }
+ 
++    if((channel >= 8) || (num_colors > (16 * 6)))
++    {
++        return;     // More than the hub can take
++    }
++
++    memset(led_data, 0x00, sizeof(led_data));
++
+     for(unsigned int led_idx = 0; led_idx < num_colors; led_idx++)
+     {
+         mod_led_idx = (led_idx % 16);
+@@ -113,13 +128,34 @@ void LianLiUniHubSLInfinityController::SetChannelLEDs(unsigned char channel, RGB
+ 
+     /*---------------------------------------------------------*\
+     | Send fan LED data                                         |
++    |                                                           |
++    | Illuminant: the hub keeps its colors and its setup, so    |
++    | only send what changed, plus everything once in a while   |
++    | in case the hub was reset                                 |
+     \*---------------------------------------------------------*/
++    SentChannel & last  = sent[channel];
++    const auto    now   = std::chrono::steady_clock::now();
++    const bool    known = fast && last.valid && (last.num_fans == (unsigned int)(fan_idx + 1));
+ 
+-    SendStartAction
+-    (
+-        channel,            // Current channel
+-        (fan_idx + 1)       // Number of fans
+-    );
++    if(known && (now - last.data_time < 2s) && (memcmp(last.data, led_data, sizeof(led_data)) == 0))
++    {
++        return;
++    }
++
++    if(!known || (now - last.setup_time > 5s))
++    {
++        SendStartAction
++        (
++            channel,        // Current channel
++            (fan_idx + 1)   // Number of fans
++        );
++        last.setup_time = now;
++    }
++
++    last.valid          = true;
++    last.num_fans       = fan_idx + 1;
++    last.data_time      = now;
++    memcpy(last.data, led_data, sizeof(led_data));
+ 
+     SendColorData
+     (
+@@ -141,6 +177,11 @@ void LianLiUniHubSLInfinityController::SetChannelLEDs(unsigned char channel, RGB
+ 
+ void LianLiUniHubSLInfinityController::SetChannelMode(unsigned char channel, const mode active_mode, unsigned int num_fans)
+ {
++    if(channel < 8)
++    {
++        sent[channel].valid = false;
++    }
++
+     static unsigned int brightness_code[5] =
+     {
+         UNIHUB_SLINF_LED_BRIGHTNESS_000,
+@@ -235,6 +276,21 @@ void LianLiUniHubSLInfinityController::SetChannelMode(unsigned char channel, con
+     );
+ }
+ 
++/*---------------------------------------------------------*\
++| Illuminant: setup and commit packets only use their first |
++| six bytes.  Sent as a feature report they take a single   |
++| short transfer.  Hubs that refuse it get the long packet. |
++\*---------------------------------------------------------*/
++void LianLiUniHubSLInfinityController::SendShort(unsigned char * usb_buf, size_t length)
++{
++    if(!fast || (hid_send_feature_report(dev, usb_buf, 6) < 0))
++    {
++        hid_write(dev, usb_buf, length);
++    }
++
++    std::this_thread::sleep_for(fast ? 1ms : 5ms);
++}
++
+ void LianLiUniHubSLInfinityController::SendStartAction(unsigned char channel, unsigned int /*num_fans*/)
+ {
+     unsigned char usb_buf[65];
+@@ -256,9 +312,7 @@ void LianLiUniHubSLInfinityController::SendStartAction(unsigned char channel, un
+     /*-----------------------------------------------------*\
+     | Send packet                                           |
+     \*-----------------------------------------------------*/
+-    hid_write(dev, usb_buf, sizeof(usb_buf));
+-    std::this_thread::sleep_for(5ms);
+-
++    SendShort(usb_buf, sizeof(usb_buf));
+ }
+ 
+ void LianLiUniHubSLInfinityController::SendColorData(unsigned char   channel, unsigned int    num_leds, unsigned char*  led_data)
+@@ -289,7 +343,7 @@ void LianLiUniHubSLInfinityController::SendColorData(unsigned char   channel, un
+     | Send packet                                           |
+     \*-----------------------------------------------------*/
+     hid_write(dev, usb_buf, sizeof(usb_buf));
+-    std::this_thread::sleep_for(5ms);
++    std::this_thread::sleep_for(fast ? 1ms : 5ms);
+ }
+ 
+ void LianLiUniHubSLInfinityController::SendCommitAction(unsigned char channel, unsigned char effect, unsigned char speed, unsigned int direction, unsigned int brightness)
+@@ -314,6 +368,5 @@ void LianLiUniHubSLInfinityController::SendCommitAction(unsigned char channel, u
+     /*-----------------------------------------------------*\
+     | Send packet                                           |
+     \*-----------------------------------------------------*/
+-    hid_write(dev, usb_buf, sizeof(usb_buf));
+-    std::this_thread::sleep_for(5ms);
++    SendShort(usb_buf, sizeof(usb_buf));
+ }
+diff --git a/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.h b/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.h
+index cb8af59..384551e 100644
+--- a/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.h
++++ b/Controllers/LianLiController/LianLiUniHubSLInfinityController/LianLiUniHubSLInfinityController.h
+@@ -14,6 +14,7 @@
+ 
+ #pragma once
+ 
++#include <chrono>
+ #include <string>
+ #include <hidapi.h>
+ #include "RGBController.h"
+@@ -159,6 +160,24 @@ public:
+                                 );
+ 
+ private:
++    /*-----------------------------------------------------*\
++    | Illuminant: what each channel was last sent, so that  |
++    | repeated colors and setup packets can be left out     |
++    \*-----------------------------------------------------*/
++    struct SentChannel
++    {
++        bool                                    valid       = false;
++        unsigned int                            num_fans    = 0;
++        unsigned char                           data[16 * 6 * 3];
++        std::chrono::steady_clock::time_point   data_time;
++        std::chrono::steady_clock::time_point   setup_time;
++    };
++
++    SentChannel         sent[8];
++    bool                fast;
++
++    void                SendShort(unsigned char * usb_buf, size_t length);
++
+     /* The Uni Hub requires colors in RBG order */
+     struct Color
+     {
+diff --git a/NetworkServer.cpp b/NetworkServer.cpp
+index 5142275..a2eab7f 100644
+--- a/NetworkServer.cpp
++++ b/NetworkServer.cpp
+@@ -1085,8 +1085,14 @@ void NetworkServer::ControllerListenThread(NetworkServerControllerThread* this_t
+         \*-------------------------------------------------*/
+         if(!controller_updating)
+         {
++            /*---------------------------------------------*\
++            | Illuminant: a packet can arrive just before   |
++            | the wait begins, and its wake-up is lost.     |
++            | Look again soon instead of waiting for the    |
++            | next packet.                                  |
++            \*---------------------------------------------*/
+             std::unique_lock<std::mutex> start_lock(this_thread->start_mutex);
+-            this_thread->start_cv.wait(start_lock);
++            this_thread->start_cv.wait_for(start_lock, 5ms);
+ 
+             while(this_thread->queue.size() > 0)
+             {

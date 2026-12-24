@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Illuminant
+Comment=Control RGB lighting
+Exec=illuminant
+Icon=io.github.nykouu.Illuminant
+Categories=GTK;Settings;HardwareSettings;
+Keywords=RGB;LED;Light;Lighting;Color;OpenRGB;Keyboard;Fan;
+StartupNotify=true

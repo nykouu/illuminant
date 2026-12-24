@@ -1,0 +1,22 @@
+.stage { background: #131316; color: white; border-radius: 12px; }
+.effect-tile { padding: 6px; border-radius: 15px; font-weight: normal; }
+.effect-tile, .effect-tile:checked { background: none; }
+.effect-tile:hover { background: alpha(currentColor, 0.07); }
+.effect-tile picture { border-radius: 12px; outline: 3px solid transparent; outline-offset: 2px; }
+.effect-tile:checked { font-weight: bold; }
+.effect-tile:checked picture { outline-color: @accent_bg_color; }
+.effect-tile image { opacity: 0; }
+.effect-tile .add-effect { opacity: 1; }
+.effect-tile:checked image { opacity: 1; }
+.palette { padding: 0; min-width: 44px; min-height: 44px; border-radius: 9999px; background: none;
+  outline: 3px solid transparent; outline-offset: 1px; }
+.palette:checked { outline-color: @accent_bg_color; }
+.canvas { background: #131316; }
+.canvas-bar { background: #36363a; color: white; border-radius: 15px; padding: 6px; }
+.scene { border-radius: 12px; }
+.add-effect { border-radius: 12px; background: alpha(currentColor, 0.08); }
+menubutton.effect-tile { padding: 0; }
+menubutton.effect-tile > button { padding: 6px; border-radius: 15px; font-weight: normal; background: none; }
+menubutton.effect-tile > button:hover { background: alpha(currentColor, 0.07); }
+.shader-text { font-size: 0.95em; }
+.day:checked { background: @accent_bg_color; color: @accent_fg_color; }

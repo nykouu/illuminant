@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/network", "crates/client", "crates/engine", "crates/cli", "crates/app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+strip = true

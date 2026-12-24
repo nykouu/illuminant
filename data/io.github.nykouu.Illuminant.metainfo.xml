@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nykouu.Illuminant</id>
+  <name>Illuminant</name>
+  <summary>Control RGB lighting</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.nykouu">
+    <name>nykouu</name>
+  </developer>
+  <description>
+    <p>Play one lighting effect across everything that lights up: the inside of your computer, your mouse and keyboard, and lights around the room.</p>
+    <ul>
+      <li>Pick an effect, or use your own videos, pictures and shaders</li>
+      <li>Arrange your devices like they stand on your desk, down to single fans</li>
+      <li>Save scenes, and switch them on for games, programs or times of day</li>
+      <li>Add WLED, Govee, Nanoleaf and Philips Hue lights from your network</li>
+    </ul>
+    <p>Built on OpenRGB, which is included.</p>
+  </description>
+  <launchable type="desktop-id">io.github.nykouu.Illuminant.desktop</launchable>
+  <url type="homepage">https://github.com/nykouu/illuminant</url>
+  <url type="bugtracker">https://github.com/nykouu/illuminant/issues</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#dcd3ff</color>
+    <color type="primary" scheme_preference="dark">#3a2f5b</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.0.1" date="2026-12-24">
+      <description>
+        <p>First version</p>
+      </description>
+    </release>
+  </releases>
+</component>
