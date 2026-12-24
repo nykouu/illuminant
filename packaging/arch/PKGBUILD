@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maintainer: nykouu <nykouu@users.noreply.github.com>
+pkgname=illuminant
+pkgver=0.0.1
+pkgrel=1
+pkgdesc="Control RGB lighting"
+arch=('x86_64' 'aarch64')
+url="https://github.com/nykouu/illuminant"
+license=('GPL-3.0-or-later' 'GPL-2.0-or-later')
+depends=('gtk4>=4.12' 'libadwaita>=1.5' 'gstreamer' 'gst-plugins-base-libs' 'gst-plugins-base' 'gst-plugins-good'
+         'openssl' 'hidapi' 'libusb' 'libglvnd' 'hicolor-icon-theme')
+makedepends=('cargo' 'git' 'pkgconf' 'cmake' 'curl')
+optdepends=('gst-libav: more kinds of video as effects')
+options=('!lto' '!debug')
+install=illuminant.install
+# Illuminant brings its own OpenRGB: 1.1 without windows, with openrgb/illuminant.patch
+_openrgb=8e16de27858cf2be6af54a33ce003df74cb9fd3e
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "openrgb-$_openrgb.tar.gz::https://github.com/CalcProgrammer1/OpenRGB/archive/$_openrgb.tar.gz")
+noextract=("openrgb-$_openrgb.tar.gz")
+sha256sums=('SKIP'
+            '92839b6703e2ff1355adb374dfc92666489fcbe3ac2ed721fa6f0ef1e44845c1')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+    openrgb/compile.sh target/openrgb "$srcdir/openrgb-$_openrgb.tar.gz"
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --release -p illuminant-client -p illuminant-engine
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    ./install.sh --prefix /usr --destdir "$pkgdir"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

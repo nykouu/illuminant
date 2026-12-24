@@ -1,0 +1,95 @@
+id: io.github.nykouu.Illuminant
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: illuminant
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Lighting devices: USB, memory and graphics cards, and the GPU for shaders
+  - --device=all
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Runs commands on the system: the password prompt for device access, and
+  # looking for running games and programs for profiles
+  - --talk-name=org.freedesktop.Flatpak
+  # Start at Login
+  - --filesystem=~/.config/autostart:create
+  # Names and icons of installed programs and Steam games, for profiles
+  - --filesystem=host-os:ro
+  - --filesystem=/var/lib/flatpak/exports/share:ro
+  - --filesystem=/var/lib/flatpak/app:ro
+  - --filesystem=~/.local/share/applications:ro
+  - --filesystem=~/.local/share/icons:ro
+  - --filesystem=~/.local/share/flatpak:ro
+  - --filesystem=~/.local/share/Steam:ro
+  - --filesystem=~/.steam:ro
+  - --filesystem=~/.var/app/com.valvesoftware.Steam/.local/share/Steam:ro
+  # Taken over once from an Illuminant and OpenRGB outside of Flatpak. With
+  # xdg-config here, Flatpak would use them in place of the app's own folders.
+  - --filesystem=~/.config/illuminant:ro
+  - --filesystem=~/.config/OpenRGB:ro
+  - --filesystem=~/.local/share/illuminant:ro
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: hidapi
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DHIDAPI_WITH_LIBUSB=OFF
+    sources:
+      - type: git
+        url: https://github.com/libusb/hidapi.git
+        tag: hidapi-0.15.0
+
+  - name: openrgb
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DOPENRGB=../source
+    sources:
+      - type: file
+        path: ../../openrgb/CMakeLists.txt
+      - type: file
+        path: ../../openrgb/startup.cpp
+      - type: git
+        url: https://github.com/CalcProgrammer1/OpenRGB.git
+        commit: 8e16de27858cf2be6af54a33ce003df74cb9fd3e
+        dest: source
+      - type: patch
+        path: ../../openrgb/illuminant.patch
+        dest: source
+
+  - name: illuminant
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/illuminant/cargo
+    build-commands:
+      - cargo build --release --locked --offline
+      # (OpenRGB is a module of its own, and the app sets up device access)
+      - ./install.sh --prefix /app --without-openrgb
+      - install -Dm644 LICENSE -t /app/share/licenses/$FLATPAK_ID
+    sources:
+      - cargo-sources.json
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - out
+          - .git
+          - .flatpak-builder

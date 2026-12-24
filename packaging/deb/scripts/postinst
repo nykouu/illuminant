@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# Lets the devices that are plugged in already follow the new rules.
+if [ "$1" = configure ]; then
+    modprobe i2c-dev 2>/dev/null || true
+    udevadm control --reload 2>/dev/null || true
+    udevadm trigger 2>/dev/null || true
+fi
