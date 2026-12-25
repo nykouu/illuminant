@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "illuminant"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "glib-unix",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "illuminant-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ctrlc",
  "illuminant-client",
@@ -887,11 +887,11 @@ dependencies = [
 
 [[package]]
 name = "illuminant-client"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "illuminant-engine"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "illuminant-client",
  "serde",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "illuminant-network"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "illuminant-client",

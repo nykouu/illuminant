@@ -15,7 +15,7 @@ gstreamer-app = "0.25.2"
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
 illuminant-client = { path = "../client" }
 illuminant-engine = { path = "../engine" }
-illuminant-network = { version = "0.0.1", path = "../network" }
+illuminant-network = { path = "../network" }
 ksni = { version = "0.3", features = ["blocking"] }
 libloading = "0.9.1"
 
