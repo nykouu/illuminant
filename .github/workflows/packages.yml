@@ -180,7 +180,7 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel git cargo wget patchelf strace xorg-server-xvfb \
-            cmake curl gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good gst-libav \
+            cmake curl gtk4 libadwaita gstreamer gst-plugins-base gst-plugins-good gst-libav gst-plugin-pipewire \
             openssl hidapi libusb libglvnd mesa hicolor-icon-theme
       - uses: actions/checkout@v7
       - name: Build the AppImage (glibc bundled, see packaging/appimage/build.sh)

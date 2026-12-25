@@ -4,8 +4,7 @@ One lighting effect across all your RGB devices. Built on
 [OpenRGB](https://openrgb.org), with a GTK 4 and libadwaita interface.
 
 Early version: Effects (including your own videos, pictures and shaders),
-Layout, Devices, network lights, Scenes, profiles and the tray icon work.
-Screen (ambilight) is still to come.
+Screen, Layout, Devices, network lights, Scenes, profiles and the tray icon work.
 
 ## Install
 
@@ -67,6 +66,21 @@ Under Devices. They don't go through OpenRGB.
 
 All of them go back to what they showed before when Illuminant quits. Keys for
 Nanoleaf and Hue are in the settings file, which only you can read.
+
+## Screen
+
+The lights take on the colors of your screen. Speed says how quickly they
+follow. How Illuminant sees the screen depends on the desktop:
+
+- pleamar, Hyprland, Sway and others with `wlr-screencopy`: directly, without
+  asking. With several monitors, choose one in the sidebar
+- GNOME, KDE and the rest: through the desktop's screen sharing, which asks
+  once and then remembers. It shows its sharing indicator meanwhile. Needs
+  GStreamer's PipeWire plugin, which the Flatpak and AppImage have
+
+Only a 48 by 36 pixel version of the picture is kept, in memory, and nothing is
+saved or sent anywhere except as colors to your lights. Nothing is looked at
+while another effect plays or the lights are off.
 
 ## Custom effects
 

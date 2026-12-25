@@ -13,11 +13,13 @@ use std::path::Path;
 use std::{fs, io};
 
 /// A built-in effect, or one the user added. Written as plain text, like
-/// "lava" or "custom:3".
+/// "lava", "screen" or "custom:3".
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum Choice {
     Built(Effect),
+    /// The colours on the user's screen.
+    Screen,
     Custom(String),
 }
 
@@ -25,6 +27,7 @@ impl From<String> for Choice {
     fn from(s: String) -> Choice {
         match s.strip_prefix("custom:") {
             Some(id) => Choice::Custom(id.into()),
+            None if s == "screen" => Choice::Screen,
             None => Choice::Built(Effect::from_id(&s).unwrap_or(Effect::Rainbow)),
         }
     }
@@ -34,6 +37,7 @@ impl From<Choice> for String {
     fn from(c: Choice) -> String {
         match c {
             Choice::Built(e) => e.id().into(),
+            Choice::Screen => "screen".into(),
             Choice::Custom(id) => format!("custom:{id}"),
         }
     }
@@ -137,6 +141,16 @@ pub struct NetLight {
     pub leds: u32,
 }
 
+/// Which screen the Screen effect follows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenSettings {
+    /// Connector, like "DP-1". Empty for the first one.
+    pub monitor: String,
+    /// Lets the desktop skip its question the next time.
+    pub token: String,
+}
+
 /// A profile that is active, and what to go back to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Active {
@@ -168,6 +182,7 @@ pub struct Settings {
     /// By `layout::keys`.
     pub devices: BTreeMap<String, DeviceSettings>,
     pub network: Vec<NetLight>,
+    pub screen: ScreenSettings,
     pub scenes: Vec<Scene>,
     pub profiles: Vec<Profile>,
     pub active_profile: Option<Active>,
@@ -197,6 +212,7 @@ impl Default for Settings {
             lights: true,
             devices: BTreeMap::new(),
             network: vec![],
+            screen: ScreenSettings::default(),
             scenes: vec![],
             profiles: vec![],
             active_profile: None,
@@ -310,7 +326,7 @@ impl Settings {
 
     fn restore(&mut self, scene: &Scene) {
         let exists = match &scene.effect {
-            Choice::Built(_) => true,
+            Choice::Built(_) | Choice::Screen => true,
             Choice::Custom(id) => self.custom(id).is_some(),
         };
         if exists {
@@ -349,6 +365,7 @@ impl Settings {
     pub fn effect_name(&self, effect: &Choice) -> String {
         match effect {
             Choice::Built(e) => e.name(),
+            Choice::Screen => "Screen".into(),
             Choice::Custom(id) => self.custom(id).map_or("Missing Effect".into(), |c| c.name.clone()),
         }
     }
@@ -449,6 +466,7 @@ mod tests {
         s.tune().speed = 20.0;
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
+        assert_eq!(Choice::from(String::from(Choice::Screen)), Choice::Screen);
         assert_eq!(s.new_custom_id(), "2");
         s.forget_custom("1");
         assert_eq!((s.effect, s.tuning.len()), (Effect::Rainbow.into(), 1));

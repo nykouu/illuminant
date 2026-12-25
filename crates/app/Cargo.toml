@@ -18,6 +18,9 @@ illuminant-engine = { path = "../engine" }
 illuminant-network = { path = "../network" }
 ksni = { version = "0.3", features = ["blocking"] }
 libloading = "0.9.1"
+rustix = { version = "1.1", features = ["event", "fs"] }
+wayland-client = "0.31.15"
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 
 [package.metadata.deb]
 name = "illuminant"
@@ -33,7 +36,7 @@ of day. It brings its own copy of OpenRGB."""
 section = "utils"
 priority = "optional"
 depends = "$auto, libgtk-4-1 (>= 4.12), libadwaita-1-0 (>= 1.5), libegl1, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hicolor-icon-theme"
-recommends = "gstreamer1.0-libav"
+recommends = "gstreamer1.0-libav, gstreamer1.0-pipewire"
 maintainer-scripts = "../../packaging/deb/scripts"
 # (packaging/deb/build.sh builds all of these first)
 assets = [

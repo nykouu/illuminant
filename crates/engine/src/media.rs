@@ -21,6 +21,15 @@ impl Picture {
     pub fn black(w: usize, h: usize) -> Picture {
         Picture { w, h, rgb: vec![0; w * h * 3] }
     }
+
+    /// Stronger colours. LEDs mix paler than a screen.
+    pub fn vivid(mut self) -> Picture {
+        for p in self.rgb.as_chunks_mut::<3>().0 {
+            let grey = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+            p.iter_mut().for_each(|c| *c = (grey + (*c as f32 - grey) * 1.4).round() as u8);
+        }
+        self
+    }
 }
 
 /// Smoothly interpolated colour, with the picture stretched over the canvas.
@@ -134,6 +143,27 @@ impl Live {
     }
 }
 
+/// Moves from one picture to the next without jumps.
+#[derive(Default)]
+pub struct Glide {
+    size: (usize, usize),
+    now: Vec<f32>,
+}
+
+impl Glide {
+    /// Goes `part` of the way, from 0 to 1, and returns where that is.
+    pub fn towards(&mut self, goal: &Picture, part: f32) -> Picture {
+        if self.size != (goal.w, goal.h) {
+            self.size = (goal.w, goal.h);
+            self.now = goal.rgb.iter().map(|c| *c as f32).collect();
+        }
+        for (now, goal) in self.now.iter_mut().zip(&goal.rgb) {
+            *now += (*goal as f32 - *now) * part.clamp(0.0, 1.0);
+        }
+        Picture { w: goal.w, h: goal.h, rgb: self.now.iter().map(|c| c.round() as u8).collect() }
+    }
+}
+
 /// Where the light comes from.
 #[derive(Clone, Debug)]
 pub enum Source {
@@ -204,6 +234,19 @@ mod tests {
         for i in 0..1000 {
             source.at_time(i as f32 * 14.39).at(left);
         }
+    }
+
+    #[test]
+    fn pictures_glide_and_get_stronger() {
+        let dot = |r, g, b| Picture { w: 1, h: 1, rgb: vec![r, g, b] };
+        let mut glide = Glide::default();
+        assert_eq!(glide.towards(&dot(100, 0, 0), 0.5), dot(100, 0, 0), "the first one is there at once");
+        assert_eq!(glide.towards(&dot(0, 100, 0), 0.5), dot(50, 50, 0));
+        assert_eq!(glide.towards(&dot(0, 100, 0), 1.0), dot(0, 100, 0));
+        assert_eq!(dot(80, 80, 80).vivid(), dot(80, 80, 80));
+        assert_eq!(dot(255, 0, 0).vivid(), dot(255, 0, 0));
+        let strong = dot(150, 100, 100).vivid().rgb;
+        assert!(strong[0] > 150 && strong[1] < 100);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::host::{self, Access};
 use crate::library::{self, Library};
+use crate::screen::Screen;
 use gtk::{gio, glib};
 use illuminant_client::{Device, Rgb};
 use illuminant_engine::effect::{Effect, Look, Point};
@@ -161,6 +162,7 @@ pub struct State {
     server_started: Cell<Option<Instant>>,
     server_restart: Cell<bool>,
     pub library: Library,
+    pub screen: Screen,
     /// `None` without a tray icon, otherwise whether the desktop shows it.
     pub tray_shown: Cell<Option<bool>>,
     checking: Cell<bool>,
@@ -192,6 +194,7 @@ impl State {
             server_started: Cell::new(None),
             server_restart: Cell::new(false),
             library: Library::new(),
+            screen: Screen::new(),
             tray_shown: Cell::new(None),
             checking: Cell::new(false),
             over: Cell::new(0),
@@ -468,7 +471,7 @@ impl State {
     }
 
     /// Sweeps a white line over the real lights, to check their positions.
-    pub fn set_test_line(&self, on: bool) {
+    pub fn set_test_line(self: &Rc<Self>, on: bool) {
         if self.test_line.replace(on) != on {
             self.sync_light();
             self.dirty.set(true);
@@ -502,6 +505,10 @@ impl State {
     pub fn preview(&self, effect: &Choice, tuning: &Tuning) -> Source {
         match effect {
             Choice::Built(e) => tuning.source(*e),
+            Choice::Screen => {
+                let s = self.settings();
+                self.screen.preview(s.lights && s.effect == Choice::Screen)
+            }
             Choice::Custom(id) => {
                 let s = self.settings();
                 let live = if s.lights && s.effect == *effect { self.library.live(id) } else { None };
@@ -682,7 +689,7 @@ impl State {
         self.change(Change::Light, |s| s.switch_profile(id.as_deref()));
     }
 
-    fn tell(&self, what: Change) {
+    pub fn tell(&self, what: Change) {
         self.dirty.set(true);
         let listeners = self.listeners.borrow().clone();
         self.quietly(|| listeners.iter().for_each(|l| l(what)));
@@ -719,12 +726,14 @@ impl State {
         self.split_items();
     }
 
-    fn sync_light(&self) {
+    fn sync_light(self: &Rc<Self>) {
         let s = self.settings();
         let testing = self.test_line.get();
+        self.screen.follow(self, s.lights && s.effect == Choice::Screen);
         let source = match &s.effect {
             _ if testing => Look { palette: [Rgb::WHITE; 3], ..Look::new(Effect::Scan) }.into(),
             Choice::Built(e) => s.tuning().source(*e),
+            Choice::Screen => self.screen.source(),
             Choice::Custom(id) => self.library.play(s.custom(id), library::shader_colors(&s.tuning())),
         };
         self.stage.update(|show| {

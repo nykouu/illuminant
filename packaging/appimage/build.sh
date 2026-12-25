@@ -40,8 +40,9 @@ export ICON=/usr/share/icons/hicolor/256x256/apps/$ID.png
 export DESKTOP=/usr/share/applications/$ID.desktop
 export OUTPATH="$OUT"
 export OUTNAME="Illuminant-$VERSION-$ARCH.AppImage"
-# Videos (GStreamer) and shaders (OpenGL) are loaded while running.
-export DEPLOY_GSTREAMER=1 DEPLOY_OPENGL=1
+# Videos (GStreamer), shaders (OpenGL) and the screen (PipeWire) are loaded
+# while running.
+export DEPLOY_GSTREAMER=1 DEPLOY_OPENGL=1 DEPLOY_PIPEWIRE=1
 ./quick-sharun /usr/bin/illuminant /usr/lib/illuminant/openrgb
 echo 'ILLUMINANT_OPENRGB=${SHARUN_DIR}/bin/openrgb' >> AppDir/.env
 ./AppDir/bin/openrgb --version

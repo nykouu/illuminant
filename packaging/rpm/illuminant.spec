@@ -44,11 +44,13 @@ Requires:       hicolor-icon-theme
 Requires:       gstreamer-plugins-base
 Recommends:     gstreamer-plugins-good
 Recommends:     gstreamer-plugins-libav
+Recommends:     gstreamer-plugin-pipewire
 %else
 Requires:       gstreamer1-plugins-base
 Requires:       libglvnd-egl
 Recommends:     gstreamer1-plugins-good
 Recommends:     gstreamer1-plugin-libav
+Recommends:     pipewire-gstreamer
 %endif
 
 %description

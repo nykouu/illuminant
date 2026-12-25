@@ -10,7 +10,8 @@ license=('GPL-3.0-or-later' 'GPL-2.0-or-later')
 depends=('gtk4>=4.12' 'libadwaita>=1.5' 'gstreamer' 'gst-plugins-base-libs' 'gst-plugins-base' 'gst-plugins-good'
          'openssl' 'hidapi' 'libusb' 'libglvnd' 'hicolor-icon-theme')
 makedepends=('cargo' 'git' 'pkgconf' 'cmake' 'curl')
-optdepends=('gst-libav: more kinds of video as effects')
+optdepends=('gst-libav: more kinds of video as effects'
+            'gst-plugin-pipewire: the Screen effect on GNOME and KDE')
 options=('!lto' '!debug')
 install=illuminant.install
 # Illuminant brings its own OpenRGB: 1.1 without windows, with openrgb/illuminant.patch

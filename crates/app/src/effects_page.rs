@@ -1,6 +1,6 @@
 use crate::library::shader_colors;
 use crate::state::{Change, State};
-use crate::{custom, desk, shader};
+use crate::{custom, desk, screen, shader};
 use adw::prelude::*;
 use gtk::gdk;
 use illuminant_client::Rgb;
@@ -167,8 +167,9 @@ fn content(state: &Rc<State>, toasts: &adw::ToastOverlay) -> gtk::Box {
         .build();
     grid.append(&add_tile());
     let mut tiles: Vec<Tile> = Vec::new();
-    for effect in Effect::ALL {
-        let t = tile(state, effect.into(), &effect.name(), tiles.first().map(|t| &t.button));
+    for effect in std::iter::once(Choice::Screen).chain(Effect::ALL.map(Choice::from)) {
+        let name = state.settings().effect_name(&effect);
+        let t = tile(state, effect, &name, tiles.first().map(|t| &t.button));
         grid.append(&t.holder);
         tiles.push(t);
     }
@@ -249,6 +250,8 @@ fn sidebar(state: &Rc<State>, show_devices: impl Fn() + 'static) -> gtk::Scrolle
 
     let own = custom::controls(state);
     side.append(&own);
+    let on_screen = screen::controls(state);
+    side.append(&on_screen);
 
     // Colours
     let sets = gtk::Grid::builder().row_spacing(12).column_spacing(12).column_homogeneous(true).build();
@@ -361,6 +364,7 @@ fn sidebar(state: &Rc<State>, show_devices: impl Fn() + 'static) -> gtk::Scrolle
         let tuning = s.tuning();
         let (palette, moves, turns) = match &s.effect {
             Choice::Built(e) => (e.default_palette().map(|_| tuning.look(*e).palette), e.moves(), e.has_direction()),
+            Choice::Screen => (None, true, false),
             Choice::Custom(id) => {
                 let shader = s.custom(id).is_some_and(|c| c.kind == CustomKind::Shader);
                 let colored = shader && shader::uses_colors(&st.library.shader_source(id));
