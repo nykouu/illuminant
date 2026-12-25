@@ -48,6 +48,7 @@ impl Home {
                     // An empty description takes the light out again.
                     link.send(Message::new(t.config, "", true));
                 }
+                link.send(Message::new(t.here, "offline", true));
                 // Really gone before the next one, or the broker would send its
                 // last words after it.
                 link.stop();
@@ -212,7 +213,7 @@ fn obey(state: &Rc<State>, order: &Value) {
             s.tune().set_palette([Rgb(r, g, b); 3]);
         }
         if let Some(b) = order["brightness"].as_f64() {
-            s.brightness = (b / 2.55).clamp(1.0, 100.0).round();
+            s.brightness = (b / 2.55).clamp(1.0, 100.0);
         }
         match order["state"].as_str() {
             Some("OFF") => s.lights = false,

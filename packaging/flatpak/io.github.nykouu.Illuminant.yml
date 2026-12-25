@@ -13,6 +13,8 @@ finish-args:
   - --socket=fallback-x11
   # Lighting devices: USB, memory and graphics cards, and the GPU for shaders
   - --device=all
+  # Music effects listen to what is played
+  - --socket=pulseaudio
   # Tray icon
   - --talk-name=org.kde.StatusNotifierWatcher
   # Runs commands on the system: the password prompt for device access, and
@@ -32,6 +34,10 @@ finish-args:
   - --filesystem=~/.local/share/Steam:ro
   - --filesystem=~/.steam:ro
   - --filesystem=~/.var/app/com.valvesoftware.Steam/.local/share/Steam:ro
+  # Accent colour on desktops that don't tell it the standard way
+  - --filesystem=~/.config/kdeglobals:ro
+  - --filesystem=~/.config/gtk-4.0:ro
+  - --filesystem=~/.config/gtk-3.0:ro
   # Taken over once from an Illuminant and OpenRGB outside of Flatpak. With
   # xdg-config here, Flatpak would use them in place of the app's own folders.
   - --filesystem=~/.config/illuminant:ro

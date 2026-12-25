@@ -32,6 +32,7 @@ struct Shader {
     live: Arc<Live>,
     frame: Cell<i32>,
     next: Cell<Option<Instant>>,
+    colors: Cell<[Rgb; 3]>,
 }
 
 fn black() -> Source {
@@ -86,7 +87,7 @@ impl Library {
     }
 
     fn forget_cached(&self, id: &str) {
-        self.previews.borrow_mut().remove(id);
+        self.previews.borrow_mut().retain(|k, _| k.split(' ').next() != Some(id));
         self.films.borrow_mut().retain(|_, f| f.0 != id);
         self.drop_shaders(|_, s| s.id == id);
     }
@@ -131,7 +132,7 @@ impl Library {
                         eprintln!("Couldn't start “{}”: {e}", custom.name);
                     }
                     let live = Arc::new(Live::new(Picture::black(1, 1)));
-                    let shader = Shader { id: custom.id.clone(), program, live, frame: Cell::new(0), next: Cell::new(None) };
+                    let shader = Shader { id: custom.id.clone(), program, live, frame: Cell::new(0), next: Cell::new(None), colors: Cell::new(colors) };
                     self.shaders.borrow_mut().insert(slot.into(), shader);
                 }
                 self.draw(slot, 0.0, colors, true);
@@ -156,6 +157,7 @@ impl Library {
             return;
         }
         if let (Ok(program), Ok(r)) = (&s.program, self.renderer()) {
+            s.colors.set(colors);
             s.frame.set(s.frame.get().wrapping_add(1).max(0));
             s.live.set(r.render(program, &Inputs { time, frame: s.frame.get(), colors }));
         }
@@ -167,28 +169,37 @@ impl Library {
     /// of a shader.
     pub fn preview(&self, custom: Option<&Custom>, tuning: &Tuning) -> Source {
         let Some(custom) = custom else { return black() };
-        if let Some(source) = self.previews.borrow().get(&custom.id) {
+        let colors = shader_colors(tuning);
+        let key = match custom.kind {
+            CustomKind::Film => custom.id.clone(),
+            CustomKind::Shader => format!("{} {colors:?}", custom.id),
+        };
+        if let Some(source) = self.previews.borrow().get(&key) {
             return source.clone();
         }
         let source = match custom.kind {
             CustomKind::Film => Film::load_start(&self.file(&custom.id, custom.kind), START).ok().map(|f| Source::Film(Arc::new(f))),
             CustomKind::Shader => self.renderer().ok().and_then(|r| {
                 let program = r.compile(&self.shader_source(&custom.id)).ok()?;
-                let colors = shader_colors(tuning);
                 let picture = r.render(&program, &Inputs { time: 4.0, frame: 240, colors });
                 r.forget(program);
                 Some(Source::Live(Arc::new(Live::new(picture))))
             }),
         }
         .unwrap_or_else(black);
-        self.previews.borrow_mut().insert(custom.id.clone(), source.clone());
+        let mut previews = self.previews.borrow_mut();
+        // Dragging through colours makes many.
+        if previews.len() > 200 {
+            previews.clear();
+        }
+        previews.insert(key, source.clone());
         source
     }
 
     /// The live picture, while this shader is playing.
-    pub fn live(&self, id: &str) -> Option<Source> {
+    pub fn live(&self, id: &str, colors: [Rgb; 3]) -> Option<Source> {
         let shaders = self.shaders.borrow();
-        shaders.values().find(|s| s.id == id && s.program.is_ok()).map(|s| Source::Live(s.live.clone()))
+        shaders.values().find(|s| s.id == id && s.colors.get() == colors && s.program.is_ok()).map(|s| Source::Live(s.live.clone()))
     }
 
     pub fn is_still(&self, id: &str) -> bool {

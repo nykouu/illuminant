@@ -4,7 +4,8 @@ One lighting effect across all your RGB devices. Built on
 [OpenRGB](https://openrgb.org), with a GTK 4 and libadwaita interface.
 
 Early version: Effects (including your own videos, pictures and shaders),
-Screen, Layout, Devices, network lights, Scenes, profiles and the tray icon work.
+Screen and music effects, Layout, Devices, network lights, Scenes, profiles,
+games, Home Assistant and the tray icon work.
 
 ## Install
 
@@ -82,6 +83,44 @@ Only a 48 by 36 pixel version of the picture is kept, in memory, and nothing is
 saved or sent anywhere except as colors to your lights. Nothing is looked at
 while another effect plays or the lights are off.
 
+## Music
+
+Spectrum, Beat, Echo and Level follow what your computer plays, at any volume.
+They listen to the speakers' output, never to a microphone, and only while one
+of them plays. PipeWire and PulseAudio both work.
+
+## One effect per device
+
+**Change** at the top of the sidebar picks a device, or a single fan if the fans
+are separated on the Layout page. An effect, colors or brightness chosen then
+belong to it alone, until **Follow the Other Devices**. Scenes remember it.
+
+## Accent color
+
+The marked circle under Colors uses your desktop's accent color and changes
+along with it. It asks the way that works on every desktop (the XDG settings
+portal). Where nothing answers, it looks at GNOME's setting, KDE's `kdeglobals`,
+`accent_bg_color` in your own `gtk.css`, and the GTK theme.
+
+## Games
+
+Under Scenes. While you are in a match, all lights show it: your health in your
+team's color, turning red when it gets low, hits, kills, flashbangs, fire and
+the bomb in Counter-Strike 2, and health, mana, hits and kills in Dota 2.
+Switching a game on puts a small file into its settings folder, which makes it
+report to Illuminant on your computer (Valve's Game State Integration). Nothing
+reads or changes the game itself.
+
+- Counter-Strike 2: restart it afterwards
+- Dota 2: also add `-gamestateintegration` to its launch options on Steam
+
+## Home Assistant
+
+In the Preferences. Illuminant shows up as a light with brightness, color, and
+your scenes and all effects as its effects. This needs Home Assistant's MQTT
+integration and a broker, like its Mosquitto add-on. Enter the broker's address
+and, usually, the name and password of a Home Assistant user.
+
 ## Custom effects
 
 Use the Custom tile on the Effects page, or drop files onto the page.
@@ -115,7 +154,7 @@ an OpenRGB server running (`~/.local/lib/illuminant/openrgb --server`).
 
 - `crates/client`: OpenRGB SDK client (protocol 6), with hotplug and acknowledgements
 - `crates/engine`: effects, device shapes, per-device pacing, settings. No GTK
-- `crates/network`: WLED, Govee, Nanoleaf and Hue. No GTK
+- `crates/network`: WLED, Govee, Nanoleaf, Hue and MQTT. No GTK
 - `crates/app`: the app
 - `crates/cli`: `illuminant-cli`, for testing effects and mapping LEDs
 - `openrgb`: what turns OpenRGB into the copy Illuminant brings along

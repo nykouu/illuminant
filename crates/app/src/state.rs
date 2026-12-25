@@ -590,7 +590,7 @@ impl State {
             }
             Choice::Custom(id) => {
                 let s = self.settings();
-                let live = if s.lights { self.library.live(id) } else { None };
+                let live = if s.lights { self.library.live(id, library::shader_colors(tuning)) } else { None };
                 live.unwrap_or_else(|| self.library.preview(s.custom(id), tuning))
             }
         }
