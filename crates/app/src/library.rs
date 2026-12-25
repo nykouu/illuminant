@@ -18,14 +18,20 @@ const START: usize = 240;
 pub struct Library {
     dir: PathBuf,
     renderer: OnceCell<Result<Renderer, String>>,
-    /// The film that is playing.
-    film: RefCell<Option<(String, Arc<Film>)>>,
-    /// The shader that is playing, or why it isn't.
-    shader: RefCell<Option<(String, Result<Program, String>)>>,
+    /// What is playing: under "" for all devices, and under a device's ID for
+    /// one with its own.
+    films: RefCell<HashMap<String, (String, Arc<Film>)>>,
+    shaders: RefCell<HashMap<String, Shader>>,
+    previews: RefCell<HashMap<String, Source>>,
+}
+
+struct Shader {
+    id: String,
+    /// Or why it doesn't run.
+    program: Result<Program, String>,
     live: Arc<Live>,
     frame: Cell<i32>,
     next: Cell<Option<Instant>>,
-    previews: RefCell<HashMap<String, Source>>,
 }
 
 fn black() -> Source {
@@ -37,11 +43,8 @@ impl Library {
         Library {
             dir: glib::user_data_dir().join("illuminant").join("effects"),
             renderer: OnceCell::new(),
-            film: RefCell::default(),
-            shader: RefCell::default(),
-            live: Arc::new(Live::new(Picture::black(1, 1))),
-            frame: Cell::new(0),
-            next: Cell::new(None),
+            films: RefCell::default(),
+            shaders: RefCell::default(),
             previews: RefCell::default(),
         }
     }
@@ -84,28 +87,34 @@ impl Library {
 
     fn forget_cached(&self, id: &str) {
         self.previews.borrow_mut().remove(id);
-        self.film.borrow_mut().take_if(|f| f.0 == id);
-        if let Some((_, Ok(program))) = self.shader.borrow_mut().take_if(|s| s.0 == id) {
-            if let Ok(r) = self.renderer() {
-                r.forget(program);
+        self.films.borrow_mut().retain(|_, f| f.0 != id);
+        self.drop_shaders(|_, s| s.id == id);
+    }
+
+    fn drop_shaders(&self, gone: impl Fn(&str, &Shader) -> bool) {
+        for (_, s) in self.shaders.borrow_mut().extract_if(|k, s| gone(k, s)) {
+            if let (Ok(p), Ok(r)) = (s.program, self.renderer()) {
+                r.forget(p);
             }
         }
     }
 
+    /// Lets go of everything that isn't played any more.
+    pub fn keep(&self, playing: impl Fn(&str) -> bool) {
+        self.films.borrow_mut().retain(|k, _| playing(k));
+        self.drop_shaders(|k, _| !playing(k));
+    }
+
     /// Light for the lamps. Keeps the film or shader ready to play.
-    pub fn play(&self, custom: Option<&Custom>, colors: [Rgb; 3]) -> Source {
+    pub fn play(&self, slot: &str, custom: Option<&Custom>, colors: [Rgb; 3]) -> Source {
         let Some(custom) = custom else { return black() };
         match custom.kind {
             CustomKind::Film => {
-                if let Some((id, film)) = &*self.film.borrow() {
-                    if *id == custom.id {
-                        return Source::Film(film.clone());
-                    }
-                }
-                match Film::load(&self.file(&custom.id, custom.kind)) {
+                let known = self.films.borrow().values().find(|f| f.0 == custom.id).cloned();
+                let film = known.map(|f| Ok(f.1)).unwrap_or_else(|| Film::load(&self.file(&custom.id, custom.kind)).map(Arc::new));
+                match film {
                     Ok(film) => {
-                        let film = Arc::new(film);
-                        *self.film.borrow_mut() = Some((custom.id.clone(), film.clone()));
+                        self.films.borrow_mut().insert(slot.into(), (custom.id.clone(), film.clone()));
                         Source::Film(film)
                     }
                     Err(e) => {
@@ -115,43 +124,43 @@ impl Library {
                 }
             }
             CustomKind::Shader => {
-                if self.shader.borrow().as_ref().is_none_or(|s| s.0 != custom.id) {
+                if self.shaders.borrow().get(slot).is_none_or(|s| s.id != custom.id) {
+                    self.drop_shaders(|k, _| k == slot);
                     let program = self.renderer().and_then(|r| r.compile(&self.shader_source(&custom.id)));
                     if let Err(e) = &program {
                         eprintln!("Couldn't start “{}”: {e}", custom.name);
-                        self.live.set(Picture::black(1, 1));
                     }
-                    let old = self.shader.borrow_mut().replace((custom.id.clone(), program));
-                    if let (Some((_, Ok(old))), Ok(r)) = (old, self.renderer()) {
-                        r.forget(old);
-                    }
+                    let live = Arc::new(Live::new(Picture::black(1, 1)));
+                    let shader = Shader { id: custom.id.clone(), program, live, frame: Cell::new(0), next: Cell::new(None) };
+                    self.shaders.borrow_mut().insert(slot.into(), shader);
                 }
-                self.next.set(None);
-                self.draw(0.0, colors, true);
-                Source::Live(self.live.clone())
+                self.draw(slot, 0.0, colors, true);
+                self.shaders.borrow().get(slot).map_or_else(black, |s| Source::Live(s.live.clone()))
             }
         }
     }
 
-    /// Why a shader doesn't run, if it is the current one and doesn't.
+    /// Why a shader doesn't run, if it is playing and doesn't.
     pub fn problem(&self, id: &str) -> Option<String> {
-        self.shader.borrow().as_ref().filter(|s| s.0 == id).and_then(|s| s.1.as_ref().err().cloned())
+        self.shaders.borrow().values().find(|s| s.id == id)?.program.as_ref().err().cloned()
     }
 
-    /// Draws the next picture of the current shader. A shader that is too
+    /// Draws the next picture of a playing shader. A shader that is too
     /// much for the graphics card gets fewer pictures instead of freezing
     /// the window.
-    pub fn draw(&self, time: f32, colors: [Rgb; 3], only_if_empty: bool) {
+    pub fn draw(&self, slot: &str, time: f32, colors: [Rgb; 3], only_if_empty: bool) {
         let started = Instant::now();
-        if self.next.get().is_some_and(|n| started < n) || (only_if_empty && self.live.get().w > 1) {
+        let shaders = self.shaders.borrow();
+        let Some(s) = shaders.get(slot) else { return };
+        if s.next.get().is_some_and(|n| started < n) || (only_if_empty && s.live.get().w > 1) {
             return;
         }
-        if let (Some((_, Ok(program))), Ok(r)) = (&*self.shader.borrow(), self.renderer()) {
-            self.frame.set(self.frame.get().wrapping_add(1).max(0));
-            self.live.set(r.render(program, &Inputs { time, frame: self.frame.get(), colors }));
+        if let (Ok(program), Ok(r)) = (&s.program, self.renderer()) {
+            s.frame.set(s.frame.get().wrapping_add(1).max(0));
+            s.live.set(r.render(program, &Inputs { time, frame: s.frame.get(), colors }));
         }
         let took = started.elapsed();
-        self.next.set((took > Duration::from_millis(8)).then(|| Instant::now() + took * 3));
+        s.next.set((took > Duration::from_millis(8)).then(|| Instant::now() + took * 3));
     }
 
     /// A cheap stand-in for thumbnails: the start of a film, or one picture
@@ -176,10 +185,10 @@ impl Library {
         source
     }
 
-    /// The live picture, while this shader is the one playing.
+    /// The live picture, while this shader is playing.
     pub fn live(&self, id: &str) -> Option<Source> {
-        let playing = self.shader.borrow().as_ref().is_some_and(|s| s.0 == id && s.1.is_ok());
-        playing.then(|| Source::Live(self.live.clone()))
+        let shaders = self.shaders.borrow();
+        shaders.values().find(|s| s.id == id && s.program.is_ok()).map(|s| Source::Live(s.live.clone()))
     }
 
     pub fn is_still(&self, id: &str) -> bool {

@@ -62,6 +62,23 @@ const FOREST: Palette = [hex(0x2ec27e), hex(0xf6d32d), hex(0x2190a4)];
 const ROSE: Palette = [hex(0xff6fa8), hex(0xc061cb), hex(0xffbe6f)];
 const EMBER: Palette = [hex(0xff5a00), hex(0xffb347), hex(0xc01c28)];
 const ICE: Palette = [hex(0x99e6ff), hex(0x3584e4), hex(0xffffff)];
+/// Three colours around one, for following the desktop's accent colour.
+pub fn around(c: Rgb) -> Palette {
+    let [r, g, b] = [c.0, c.1, c.2].map(|v| v as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let grey = max - min < 0.02;
+    let turn = match max {
+        _ if grey => 0.0,
+        m if m == r => ((g - b) / (max - min)).rem_euclid(6.0),
+        m if m == g => (b - r) / (max - min) + 2.0,
+        _ => (r - g) / (max - min) + 4.0,
+    } / 6.0;
+    // Lights look best with full colours, so a pale accent gets stronger.
+    let depth = if grey { 0.0 } else { ((max - min) / max).max(0.75) };
+    let shade = |turn: f32, bright: f32| -> Rgb { Light(255.0, 255.0, 255.0).fade(hue(turn), depth).dim(bright).into() };
+    [shade(turn, max.max(0.85)), shade(turn + 0.07, 1.0), shade(turn - 0.09, 0.75)]
+}
+
 const VIOLET: Palette = [hex(0x8f4bff), hex(0xff4fd8), hex(0x3584e4)];
 
 impl Effect {
@@ -283,17 +300,17 @@ impl Look {
 
 /// Colour with fractions, so that dim lights keep their hue while mixing.
 #[derive(Clone, Copy)]
-struct Light(f32, f32, f32);
+pub(crate) struct Light(pub f32, pub f32, pub f32);
 
 impl Light {
-    fn dim(self, k: f32) -> Light {
+    pub fn dim(self, k: f32) -> Light {
         let k = k.clamp(0.0, 1.0);
         Light(self.0 * k, self.1 * k, self.2 * k)
     }
     fn plus(self, o: Light) -> Light {
         Light(self.0 + o.0, self.1 + o.1, self.2 + o.2)
     }
-    fn fade(self, to: Light, k: f32) -> Light {
+    pub fn fade(self, to: Light, k: f32) -> Light {
         let f = |a: f32, b: f32| a + (b - a) * k;
         Light(f(self.0, to.0), f(self.1, to.1), f(self.2, to.2))
     }
@@ -315,7 +332,7 @@ pub fn scale(c: Rgb, k: f32) -> Rgb {
 }
 
 /// Smooth blend through the palette and back to its start; `u` is in turns.
-fn mix(colors: &[Light; 3], u: f32) -> Light {
+pub(crate) fn mix(colors: &[Light; 3], u: f32) -> Light {
     let u = u.rem_euclid(1.0) * 3.0;
     let i = u as usize % 3;
     colors[i].fade(colors[(i + 1) % 3], u.fract())
@@ -330,7 +347,7 @@ fn hue(h: f32) -> Light {
     Light(channel(0.0), channel(2.0 / 3.0), channel(1.0 / 3.0))
 }
 
-fn smooth(from: f32, to: f32, v: f32) -> f32 {
+pub(crate) fn smooth(from: f32, to: f32, v: f32) -> f32 {
     let v = ((v - from) / (to - from)).clamp(0.0, 1.0);
     v * v * (3.0 - 2.0 * v)
 }
@@ -381,6 +398,15 @@ mod tests {
             assert!(top > 150, "{} only reaches {top}", effect.id());
             assert_eq!(moved, effect != Effect::Solid, "{}", effect.id());
         }
+    }
+
+    #[test]
+    fn accent_colours_stay_themselves() {
+        // GNOME's blue: mostly blue, and its neighbours on either side.
+        let [main, one, two] = around(Rgb(0x35, 0x84, 0xe4));
+        assert!(main.2 > 200 && main.0 < 80 && main.1 > 90, "{main:?}");
+        assert!(one != main && two != main && one.2 > 200 && two.2 > 150);
+        assert_eq!(around(Rgb(128, 128, 128)).map(|c| c.0 == c.1 && c.1 == c.2), [true; 3]);
     }
 
     #[test]

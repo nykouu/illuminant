@@ -1,8 +1,10 @@
 //! What the app remembers between runs, stored as one JSON file.
 
-use crate::effect::{Direction, Effect, Look, Palette};
+use crate::effect::{around, Direction, Effect, Look, Palette};
+use crate::game::Game;
 use crate::layout::Placement;
 use crate::media::Source;
+use crate::music::{Heard, Music, Tune};
 use crate::profiles::{Lighting, Profile};
 use illuminant_client::Rgb;
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,8 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::Arc;
 use std::{fs, io};
 
 /// A built-in effect, or one the user added. Written as plain text, like
@@ -20,6 +24,8 @@ pub enum Choice {
     Built(Effect),
     /// The colours on the user's screen.
     Screen,
+    /// Follows what the computer plays.
+    Music(Music),
     Custom(String),
 }
 
@@ -28,6 +34,7 @@ impl From<String> for Choice {
         match s.strip_prefix("custom:") {
             Some(id) => Choice::Custom(id.into()),
             None if s == "screen" => Choice::Screen,
+            None if s.starts_with("music-") => Choice::Music(Music::from_id(&s).unwrap_or(Music::Spectrum)),
             None => Choice::Built(Effect::from_id(&s).unwrap_or(Effect::Rainbow)),
         }
     }
@@ -38,6 +45,7 @@ impl From<Choice> for String {
         match c {
             Choice::Built(e) => e.id().into(),
             Choice::Screen => "screen".into(),
+            Choice::Music(m) => m.id().into(),
             Choice::Custom(id) => format!("custom:{id}"),
         }
     }
@@ -70,6 +78,8 @@ pub struct Custom {
 pub struct Tuning {
     /// Hex colours; `None` uses the effect's own.
     pub colors: Option<[String; 3]>,
+    /// Use the desktop's accent colour instead.
+    pub accent: bool,
     /// 0 to 100, where 50 is normal.
     pub speed: f64,
     pub direction: Direction,
@@ -77,7 +87,7 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { colors: None, speed: 50.0, direction: Direction::Right }
+        Tuning { colors: None, accent: false, speed: 50.0, direction: Direction::Right }
     }
 }
 
@@ -100,6 +110,21 @@ impl Default for DeviceSettings {
     }
 }
 
+/// What a device plays when it doesn't follow the others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Own {
+    pub effect: Choice,
+    #[serde(default)]
+    pub tuning: Tuning,
+    /// 0 to 100, on top of the brightness of everything.
+    #[serde(default = "full")]
+    pub brightness: f64,
+}
+
+fn full() -> f64 {
+    100.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     /// Never used twice, so profiles can rely on it.
@@ -110,6 +135,8 @@ pub struct Scene {
     pub tuning: Tuning,
     pub brightness: f64,
     pub lights: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<String, Own>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +178,36 @@ pub struct ScreenSettings {
     pub token: String,
 }
 
+/// Shows up in Home Assistant, by way of its MQTT broker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeSettings {
+    pub on: bool,
+    /// Host name or address, with a port if it isn't the usual one.
+    pub address: String,
+    pub user: String,
+    pub password: String,
+    pub encrypted: bool,
+    /// Tells several computers apart.
+    pub id: String,
+}
+
+impl Default for HomeSettings {
+    fn default() -> Self {
+        let empty = String::new;
+        HomeSettings { on: false, address: "homeassistant.local".into(), user: empty(), password: empty(), encrypted: false, id: empty() }
+    }
+}
+
+/// Which games may change the lights.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameSettings {
+    pub on: Vec<Game>,
+    /// Known to the games, so that nothing else can pretend to be one.
+    pub token: String,
+}
+
 /// A profile that is active, and what to go back to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Active {
@@ -179,10 +236,15 @@ pub struct Settings {
     /// 0 to 100.
     pub brightness: f64,
     pub lights: bool,
+    /// Devices with an effect of their own, by the ID of what's placed on the
+    /// canvas: a device, or one of its pieces.
+    pub own: BTreeMap<String, Own>,
     /// By `layout::keys`.
     pub devices: BTreeMap<String, DeviceSettings>,
     pub network: Vec<NetLight>,
     pub screen: ScreenSettings,
+    pub home: HomeSettings,
+    pub games: GameSettings,
     pub scenes: Vec<Scene>,
     pub profiles: Vec<Profile>,
     pub active_profile: Option<Active>,
@@ -210,9 +272,12 @@ impl Default for Settings {
             custom: vec![],
             brightness: 100.0,
             lights: true,
+            own: BTreeMap::new(),
             devices: BTreeMap::new(),
             network: vec![],
             screen: ScreenSettings::default(),
+            home: HomeSettings::default(),
+            games: GameSettings::default(),
             scenes: vec![],
             profiles: vec![],
             active_profile: None,
@@ -250,6 +315,7 @@ impl Settings {
                 tuning: Tuning::default(),
                 brightness,
                 lights,
+                own: BTreeMap::new(),
             };
             let examples = [
                 example("Evening", Effect::Embers, 70.0, true),
@@ -326,7 +392,7 @@ impl Settings {
 
     fn restore(&mut self, scene: &Scene) {
         let exists = match &scene.effect {
-            Choice::Built(_) | Choice::Screen => true,
+            Choice::Built(_) | Choice::Screen | Choice::Music(_) => true,
             Choice::Custom(id) => self.custom(id).is_some(),
         };
         if exists {
@@ -357,6 +423,62 @@ impl Settings {
         self.tuning.entry(self.effect.clone()).or_default()
     }
 
+    /// What a device has of its own. A piece without anything follows its device.
+    pub fn own(&self, unit: &str) -> Option<&Own> {
+        self.own.get(unit).or_else(|| self.own.get(unit.rsplit_once('#')?.0))
+    }
+
+    /// Gives a device its own effect, which starts as what it plays now.
+    pub fn own_mut(&mut self, unit: &str) -> &mut Own {
+        let now = self.own(unit).cloned().unwrap_or_else(|| Own { effect: self.effect.clone(), tuning: self.tuning(), brightness: 100.0 });
+        self.own.entry(unit.to_string()).or_insert(now)
+    }
+
+    /// Effect, its settings and the brightness: of one device, or of all that
+    /// don't have their own.
+    pub fn looks(&self, unit: Option<&str>) -> (Choice, Tuning, f64) {
+        match unit.and_then(|u| self.own(u)) {
+            Some(o) => (o.effect.clone(), o.tuning.clone(), o.brightness),
+            None => (self.effect.clone(), self.tuning(), if unit.is_some() { 100.0 } else { self.brightness }),
+        }
+    }
+
+    pub fn choose(&mut self, unit: Option<&str>, effect: Choice) {
+        self.lights = true;
+        match unit {
+            Some(u) => {
+                let tuning = self.tuning.get(&effect).cloned().unwrap_or_default();
+                let own = self.own_mut(u);
+                if own.effect != effect {
+                    (own.effect, own.tuning) = (effect, tuning);
+                }
+            }
+            None => self.effect = effect,
+        }
+    }
+
+    pub fn tune_for(&mut self, unit: Option<&str>) -> &mut Tuning {
+        match unit {
+            Some(u) => &mut self.own_mut(u).tuning,
+            None => self.tune(),
+        }
+    }
+
+    /// Settings of an effect, wherever it plays.
+    pub fn tuning_of(&self, effect: &Choice) -> Tuning {
+        let own = || self.own.values().find(|o| o.effect == *effect).map(|o| o.tuning.clone());
+        if self.effect == *effect {
+            self.tuning()
+        } else {
+            own().unwrap_or_default()
+        }
+    }
+
+    /// Whether anything plays an effect like this right now.
+    pub fn plays(&self, wanted: impl Fn(&Choice) -> bool) -> bool {
+        self.lights && (wanted(&self.effect) || self.own.values().any(|o| wanted(&o.effect)))
+    }
+
     pub fn custom(&self, id: &str) -> Option<&Custom> {
         self.custom.iter().find(|c| c.id == id)
     }
@@ -366,6 +488,7 @@ impl Settings {
         match effect {
             Choice::Built(e) => e.name(),
             Choice::Screen => "Screen".into(),
+            Choice::Music(m) => m.name().into(),
             Choice::Custom(id) => self.custom(id).map_or("Missing Effect".into(), |c| c.name.clone()),
         }
     }
@@ -382,6 +505,8 @@ impl Settings {
         self.custom.retain(|c| c.id != id);
         self.tuning.remove(&gone);
         self.scenes.retain(|s| s.effect != gone);
+        self.scenes.iter_mut().for_each(|s| s.own.retain(|_, o| o.effect != gone));
+        self.own.retain(|_, o| o.effect != gone);
         if self.effect == gone {
             self.effect = Effect::Rainbow.into();
         }
@@ -397,7 +522,15 @@ impl Settings {
 
     /// The current lighting as a scene.
     pub fn as_scene(&self, name: &str) -> Scene {
-        Scene { id: String::new(), name: name.into(), effect: self.effect.clone(), tuning: self.tuning(), brightness: self.brightness, lights: self.lights }
+        Scene {
+            id: String::new(),
+            name: name.into(),
+            effect: self.effect.clone(),
+            tuning: self.tuning(),
+            brightness: self.brightness,
+            lights: self.lights,
+            own: self.own.clone(),
+        }
     }
 
     pub fn apply(&mut self, scene: &Scene) {
@@ -407,6 +540,7 @@ impl Settings {
             self.effect = scene.effect.clone();
             self.tuning.insert(scene.effect.clone(), scene.tuning.clone());
             self.brightness = scene.brightness;
+            self.own = scene.own.clone();
         }
     }
 
@@ -428,12 +562,21 @@ impl Tuning {
         self.look(effect).into()
     }
 
+    pub fn music(&self, music: Music, heard: Option<Arc<Heard>>) -> Source {
+        let palette = self.palette().unwrap_or(music.default_palette());
+        Source::Music(Tune { music, palette, direction: self.direction }, heard)
+    }
+
     pub fn palette(&self) -> Option<Palette> {
+        if self.accent {
+            return Some(around(accent()));
+        }
         let c = self.colors.as_ref()?;
         Some([parse(&c[0])?, parse(&c[1])?, parse(&c[2])?])
     }
 
     pub fn set_palette(&mut self, p: Palette) {
+        self.accent = false;
         self.colors = Some(p.map(|c| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)));
     }
 
@@ -441,6 +584,20 @@ impl Tuning {
     pub fn rate(&self) -> f32 {
         4f32.powf((self.speed.clamp(0.0, 100.0) as f32 - 50.0) / 50.0)
     }
+}
+
+/// GNOME's blue until the desktop says something else.
+static ACCENT: AtomicU32 = AtomicU32::new(0x3584e4);
+
+pub fn accent() -> Rgb {
+    let v = ACCENT.load(Relaxed);
+    Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// True if it is a new one.
+pub fn set_accent(c: Rgb) -> bool {
+    let v = (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32;
+    ACCENT.swap(v, Relaxed) != v
 }
 
 fn parse(hex: &str) -> Option<Rgb> {
@@ -561,6 +718,41 @@ mod tests {
             assert_eq!(active, [&scene.name]);
         }
         assert_eq!(s.effect, Effect::Plasma.into(), "Lights Out keeps the effect");
+    }
+
+    #[test]
+    fn devices_can_have_their_own() {
+        let mut s = Settings { effect: Effect::Lava.into(), ..Default::default() };
+        let before = s.add_scene("Together");
+        s.choose(Some("RAM"), Effect::Solid.into());
+        s.tune_for(Some("RAM")).speed = 10.0;
+        s.choose(Some("Hub#2"), Choice::Music(Music::Beat));
+        assert_eq!((s.effect.clone(), s.looks(Some("RAM")).0), (Effect::Lava.into(), Effect::Solid.into()));
+        assert_eq!((s.looks(Some("RAM")).1.speed, s.looks(None).1.speed), (10.0, 50.0));
+        // Pieces follow their device until they have their own.
+        assert_eq!(s.looks(Some("RAM#1")).0, Effect::Solid.into());
+        assert_eq!(s.looks(Some("Hub#1")).0, Effect::Lava.into());
+        assert!(s.plays(|c| matches!(c, Choice::Music(_))) && !s.plays(|c| *c == Choice::Screen));
+
+        // Scenes keep it.
+        let apart = s.add_scene("Apart");
+        let scene = |s: &Settings, id: &str| s.scene(id).unwrap().clone();
+        let (a, b) = (scene(&s, &before), scene(&s, &apart));
+        s.apply(&a);
+        assert!(s.own.is_empty() && s.is_active(&a) && !s.is_active(&b));
+        s.apply(&b);
+        assert_eq!(s.own.len(), 2);
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn accent_replaces_colours() {
+        let mut t = Tuning { accent: true, ..Default::default() };
+        t.colors = Some(["#ff0000".into(), "#ff0000".into(), "#ff0000".into()]);
+        assert_eq!(t.palette(), Some(around(accent())));
+        t.set_palette([Rgb(1, 2, 3); 3]);
+        assert_eq!(t.palette(), Some([Rgb(1, 2, 3); 3]));
     }
 
     #[test]

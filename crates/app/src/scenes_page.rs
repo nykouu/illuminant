@@ -8,11 +8,16 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn describe(all: &Settings, s: &Scene) -> String {
-    match s.lights {
-        false => "Everything off".into(),
+    let own = match s.own.len() {
+        0 => String::new(),
+        n => format!(", {n} different"),
+    };
+    let text = match s.lights {
+        false => return "Everything off".into(),
         true if s.brightness >= 99.5 => format!("{}, full brightness", all.effect_name(&s.effect)),
         true => format!("{}, {}% brightness", all.effect_name(&s.effect), s.brightness.round()),
-    }
+    };
+    text + &own
 }
 
 pub fn build(state: &Rc<State>, toasts: &adw::ToastOverlay) -> gtk::ScrolledWindow {
@@ -40,6 +45,7 @@ pub fn build(state: &Rc<State>, toasts: &adw::ToastOverlay) -> gtk::ScrolledWind
         .build();
     column.append(&none);
     column.append(&profiles::section(state));
+    column.append(&crate::games::section(state));
 
     let st = state.clone();
     save.connect_clicked(move |b| ask_name(&st, b));
@@ -96,7 +102,7 @@ fn card(state: &Rc<State>, toasts: &adw::ToastOverlay, n: usize, scene: &Scene) 
     let area = gtk::DrawingArea::builder().content_height(128).content_width(240).css_classes(["canvas"]).build();
     let (st, s) = (state.clone(), scene.clone());
     area.set_draw_func(move |_, cr, w, h| {
-        let show = desk::relit(&st.stage.get(), st.preview(&s.effect, &s.tuning), (s.brightness / 100.0) as f32, s.lights);
+        let show = st.show_of(&s);
         desk::draw_fitted(cr, &st.items(), &show, (16.0, 10.0, w as f64 - 32.0, h as f64 - 20.0));
     });
     card.append(&area);

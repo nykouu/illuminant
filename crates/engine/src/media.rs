@@ -1,6 +1,8 @@
 //! Moving pictures as a light source: stored films and live images.
 
 use crate::effect::{Look, Point};
+use crate::game::{Arena, Scenery};
+use crate::music::{Heard, Sound, Tune};
 use illuminant_client::Rgb;
 use std::io::Read;
 use std::path::Path;
@@ -170,6 +172,10 @@ pub enum Source {
     Look(Look),
     Film(Arc<Film>),
     Live(Arc<Live>),
+    /// Without anything heard, it plays along to made-up music.
+    Music(Tune, Option<Arc<Heard>>),
+    /// With the heights of the highest and the lowest light.
+    Game(Arc<Arena>, (f32, f32)),
 }
 
 impl Source {
@@ -183,6 +189,9 @@ impl Source {
                 Moment::Film(film, first, (first + 1) % film.len(), position.fract())
             }
             Source::Live(live) => Moment::Live(live.get()),
+            Source::Music(tune, Some(heard)) => Moment::Music(tune, t, heard.get()),
+            Source::Music(tune, None) => Moment::Music(tune, t, Arc::new(Sound::demo(t))),
+            Source::Game(arena, span) => Moment::Game(Scenery::new(arena, *span, t)),
         }
     }
 }
@@ -198,6 +207,8 @@ pub enum Moment<'a> {
     /// Two neighbouring frames and how far along between them.
     Film(&'a Film, usize, usize, f32),
     Live(Arc<Picture>),
+    Music(&'a Tune, f32, Arc<Sound>),
+    Game(Scenery),
 }
 
 impl Moment<'_> {
@@ -208,6 +219,8 @@ impl Moment<'_> {
                 let (a, b) = (sample(f.w, f.h, f.frame(*a), p), sample(f.w, f.h, f.frame(*b), p));
                 to_rgb(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * mix))
             }
+            Moment::Music(tune, t, sound) => tune.at(p, *t, sound),
+            Moment::Game(scenery) => scenery.at(p),
             Moment::Live(pic) => to_rgb(sample(pic.w, pic.h, &pic.rgb, p)),
         }
     }

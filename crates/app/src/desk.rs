@@ -132,6 +132,7 @@ pub fn relit(show: &Show, source: Source, brightness: f32, lights: bool) -> Show
     for p in show.parts.values_mut() {
         p.level = 1.0;
         p.flash = None;
+        p.own = vec![];
     }
     show
 }

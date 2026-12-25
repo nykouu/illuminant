@@ -33,7 +33,7 @@ fn lights_change_and_come_back() {
     for d in &before {
         let points = Arc::new(vec![Point { x: 0.5, y: 0.5 }; d.colors.len()]);
         stage.update(|s| {
-            s.parts.insert(d.id, Part { points, level: 1.0, flash: None });
+            s.parts.insert(d.id, Part { points, level: 1.0, flash: None, own: vec![] });
         });
     }
     std::thread::sleep(Duration::from_secs(2));

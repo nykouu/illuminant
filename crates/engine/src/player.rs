@@ -57,6 +57,18 @@ pub struct Part {
     /// 0 to 1, on top of the overall brightness.
     pub level: f32,
     pub flash: Option<Flash>,
+    /// Lights with an effect of their own.
+    pub own: Vec<Own>,
+}
+
+/// Some lights of a device that play something else.
+#[derive(Clone, Debug)]
+pub struct Own {
+    pub leds: Vec<usize>,
+    pub source: Source,
+    pub clock: Clock,
+    /// 0 to 1.
+    pub level: f32,
 }
 
 /// Lights up part of a device in white, with red where its lights start.
@@ -107,7 +119,16 @@ impl Show {
         let k = if self.lights { self.brightness * part.level } else { 0.0 };
         // Every device reads the same clock, so dropped frames never drift.
         let moment = self.source.at_time(self.clock.now());
-        Some(part.points.iter().map(|p| scale(moment.at(*p), k)).collect())
+        let mut frame: Vec<Rgb> = part.points.iter().map(|p| scale(moment.at(*p), k)).collect();
+        for own in &part.own {
+            let moment = own.source.at_time(own.clock.now());
+            for i in &own.leds {
+                if let (Some(p), Some(c)) = (part.points.get(*i), frame.get_mut(*i)) {
+                    *c = scale(moment.at(*p), k * own.level);
+                }
+            }
+        }
+        Some(frame)
     }
 }
 
@@ -336,12 +357,22 @@ mod tests {
 
     #[test]
     fn lights_off_and_flash() {
-        use crate::effect::Effect;
+        use crate::effect::{Effect, Look};
         let mut show = Show::new(crate::effect::Look::new(Effect::Solid));
         assert_eq!(show.frame(1), None);
         let points = Arc::new(vec![Point { x: 0.5, y: 0.5 }; 2]);
-        show.parts.insert(1, Part { points, level: 1.0, flash: None });
+        show.parts.insert(1, Part { points, level: 1.0, flash: None, own: vec![] });
         assert_ne!(show.frame(1).unwrap(), [Rgb::BLACK; 2]);
+        show.lights = false;
+        assert_eq!(show.frame(1).unwrap(), [Rgb::BLACK; 2]);
+        // One light with an effect of its own, at half brightness.
+        show.lights = true;
+        let white = Look { palette: [Rgb::WHITE; 3], ..Look::new(Effect::Solid) };
+        let own = Own { leds: vec![1, 7], source: white.into(), clock: Clock::new(1.0), level: 0.5 };
+        show.parts.get_mut(&1).unwrap().own.push(own);
+        let frame = show.frame(1).unwrap();
+        assert_eq!(frame[1], Rgb(128, 128, 128));
+        assert_ne!(frame[0], frame[1]);
         show.lights = false;
         assert_eq!(show.frame(1).unwrap(), [Rgb::BLACK; 2]);
         let until = Instant::now() + Duration::from_secs(5);

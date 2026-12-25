@@ -72,7 +72,7 @@ impl Screen {
         let settled = self.settled.replace(true);
         let settings = state.settings();
         // From lazy to immediate.
-        let lag = 0.6 * (1.0 - settings.tuning().speed as f32 / 100.0).powi(2) + 0.02;
+        let lag = 0.6 * (1.0 - settings.tuning_of(&Choice::Screen).speed as f32 / 100.0).powi(2) + 0.02;
         self.pace.store((1000.0 * (1.0 - (-STEP.as_secs_f32() / lag).exp())) as u32, Relaxed);
         let same = self.run.borrow().as_ref().map(|r| r.monitor == chosen(&settings.screen.monitor) || self.asks.get());
         match (wanted, same) {
@@ -251,7 +251,7 @@ pub fn controls(state: &Rc<State>) -> gtk::Box {
     let update = move || {
         let Some(column) = weak.upgrade() else { return };
         let s = st.settings();
-        let playing = s.effect == Choice::Screen && s.lights;
+        let playing = st.looks().0 == Choice::Screen && s.lights;
         let trouble = st.screen.problem.borrow().clone();
         let asks = st.screen.asks.get();
         let now = monitors();

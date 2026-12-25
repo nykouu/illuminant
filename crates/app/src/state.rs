@@ -1,21 +1,25 @@
 //! The app's state: settings, the running session, and who wants to know
 //! about changes. Every page goes through here.
 
+use crate::games::Games;
+use crate::home::Home;
 use crate::host::{self, Access};
 use crate::library::{self, Library};
+use crate::listen::Listening;
 use crate::screen::Screen;
 use gtk::{gio, glib};
 use illuminant_client::{Device, Rgb};
 use illuminant_engine::effect::{Effect, Look, Point};
 use illuminant_engine::layout::{self, Piece, Placement, Shape};
 use illuminant_engine::media::Source;
-use illuminant_engine::player::{Flash, Part, Show, Stage};
+use illuminant_engine::player::{self, Clock, Flash, Part, Show, Stage};
 use illuminant_engine::profiles::{self, Now};
 use illuminant_engine::programs::Program;
 use illuminant_engine::session::{Session, Status};
-use illuminant_engine::settings::{Choice, CustomKind, DeviceSettings, NetLight, Settings, Tuning};
+use illuminant_engine::settings::{Choice, CustomKind, DeviceSettings, NetLight, Own, Scene, Settings, Tuning};
 use illuminant_network as network;
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -163,6 +167,14 @@ pub struct State {
     server_restart: Cell<bool>,
     pub library: Library,
     pub screen: Screen,
+    pub listener: Listening,
+    pub games: Games,
+    pub home: Home,
+    /// The device that the Effects page changes, or all of them.
+    target: RefCell<Option<String>>,
+    /// Of devices with their own effect, so that changes don't make it jump.
+    clocks: RefCell<HashMap<String, Clock>>,
+    in_match: Cell<bool>,
     /// `None` without a tray icon, otherwise whether the desktop shows it.
     pub tray_shown: Cell<Option<bool>>,
     checking: Cell<bool>,
@@ -195,12 +207,21 @@ impl State {
             server_restart: Cell::new(false),
             library: Library::new(),
             screen: Screen::new(),
+            listener: Listening::default(),
+            games: Games::default(),
+            home: Home::default(),
+            target: RefCell::default(),
+            clocks: RefCell::default(),
+            in_match: Cell::new(false),
             tray_shown: Cell::new(None),
             checking: Cell::new(false),
             over: Cell::new(0),
             asleep: Cell::new(false),
         });
         state.sync_light();
+        crate::accent::follow(&state);
+        state.games.follow(&state);
+        state.home.follow(&state);
 
         let (tell, told) = async_channel::unbounded();
         let addr = std::env::var("ILLUMINANT_SERVER").unwrap_or(illuminant_client::DEFAULT_ADDR.into());
@@ -227,6 +248,7 @@ impl State {
         glib::timeout_add_local(Duration::from_secs(2), move || {
             let Some(me) = me.upgrade() else { return glib::ControlFlow::Break };
             me.start_server_if_needed();
+            me.check_match();
             glib::ControlFlow::Continue
         });
         let me = Rc::downgrade(&state);
@@ -240,11 +262,13 @@ impl State {
         glib::timeout_add_local(Duration::from_millis(16), move || {
             let Some(me) = me.upgrade() else { return glib::ControlFlow::Break };
             let s = me.settings();
-            if let (true, Choice::Custom(id)) = (s.lights, &s.effect) {
-                if s.custom(id).is_some_and(|c| c.kind == CustomKind::Shader) {
-                    let time = me.stage.get().clock.now();
-                    me.library.draw(time, library::shader_colors(&s.tuning()), false);
-                }
+            let shader = |c: &Choice| matches!(c, Choice::Custom(id) if s.custom(id).is_some_and(|c| c.kind == CustomKind::Shader));
+            if s.lights && shader(&s.effect) {
+                me.library.draw("", me.stage.get().clock.now(), library::shader_colors(&s.tuning()), false);
+            }
+            for (unit, own) in s.own.iter().filter(|(_, o)| s.lights && shader(&o.effect)) {
+                let time = me.clocks.borrow().get(unit).map_or(0.0, Clock::now);
+                me.library.draw(unit, time, library::shader_colors(&own.tuning), false);
             }
             glib::ControlFlow::Continue
         });
@@ -393,10 +417,60 @@ impl State {
         f(Rc::make_mut(&mut self.settings.borrow_mut()));
         if what == Change::Light {
             self.sync_light();
+            self.games.follow(self);
         }
         self.sync_parts();
         self.save_soon();
+        self.home.follow(self);
         self.tell(what);
+    }
+
+    /// The desktop has a new accent colour.
+    pub fn recolor(self: &Rc<Self>) {
+        self.sync_light();
+        self.sync_parts();
+        self.home.follow(self);
+        self.tell(Change::Light);
+    }
+
+    /// Which device the Effects page changes. `None` stands for all of them.
+    pub fn target(&self) -> Option<String> {
+        let target = self.target.borrow().clone()?;
+        self.unit(&target).map(|_| target)
+    }
+
+    pub fn set_target(&self, unit: Option<String>) {
+        self.target.replace(unit);
+        self.tell(Change::Light);
+    }
+
+    /// Effect, its settings and brightness of what the Effects page changes.
+    pub fn looks(&self) -> (Choice, Tuning, f64) {
+        self.settings().looks(self.target().as_deref())
+    }
+
+    pub fn choose(self: &Rc<Self>, effect: Choice) {
+        let target = self.target();
+        self.change(Change::Light, |s| s.choose(target.as_deref(), effect));
+    }
+
+    pub fn tune(self: &Rc<Self>, f: impl FnOnce(&mut Tuning)) {
+        let target = self.target();
+        self.change(Change::Light, |s| f(s.tune_for(target.as_deref())));
+    }
+
+    /// Whether a game has the lights right now.
+    pub fn in_match(&self) -> bool {
+        self.in_match.get()
+    }
+
+    pub fn check_match(self: &Rc<Self>) {
+        let on = self.games.is_on();
+        if self.in_match.replace(on) != on {
+            self.sync_light();
+            self.sync_parts();
+            self.tell(Change::Light);
+        }
     }
 
     /// The unit with this ID and its device.
@@ -474,6 +548,7 @@ impl State {
     pub fn set_test_line(self: &Rc<Self>, on: bool) {
         if self.test_line.replace(on) != on {
             self.sync_light();
+            self.sync_parts();
             self.dirty.set(true);
         }
     }
@@ -507,11 +582,15 @@ impl State {
             Choice::Built(e) => tuning.source(*e),
             Choice::Screen => {
                 let s = self.settings();
-                self.screen.preview(s.lights && s.effect == Choice::Screen)
+                self.screen.preview(s.plays(|c| *c == Choice::Screen))
+            }
+            Choice::Music(m) => {
+                let playing = self.settings().plays(|c| matches!(c, Choice::Music(_)));
+                tuning.music(*m, playing.then(|| self.listener.heard.clone()))
             }
             Choice::Custom(id) => {
                 let s = self.settings();
-                let live = if s.lights && s.effect == *effect { self.library.live(id) } else { None };
+                let live = if s.lights { self.library.live(id) } else { None };
                 live.unwrap_or_else(|| self.library.preview(s.custom(id), tuning))
             }
         }
@@ -634,6 +713,7 @@ impl State {
 
     pub fn shut_down(&self) {
         self.save();
+        self.home.stop();
         if let Some(mut session) = self.session.borrow_mut().take() {
             session.stop();
         }
@@ -729,23 +809,65 @@ impl State {
     fn sync_light(self: &Rc<Self>) {
         let s = self.settings();
         let testing = self.test_line.get();
-        self.screen.follow(self, s.lights && s.effect == Choice::Screen);
-        let source = match &s.effect {
+        self.screen.follow(self, s.plays(|c| *c == Choice::Screen));
+        self.listener.follow(self, s.plays(|c| matches!(c, Choice::Music(_))));
+        self.library.keep(|slot| if slot.is_empty() { matches!(s.effect, Choice::Custom(_)) } else { s.own.contains_key(slot) });
+        let source = match self.in_match.get() {
             _ if testing => Look { palette: [Rgb::WHITE; 3], ..Look::new(Effect::Scan) }.into(),
-            Choice::Built(e) => s.tuning().source(*e),
-            Choice::Screen => self.screen.source(),
-            Choice::Custom(id) => self.library.play(s.custom(id), library::shader_colors(&s.tuning())),
+            true => {
+                let ys: Vec<f32> = self.items.borrow().iter().filter(|i| i.lit()).flat_map(|i| i.points()).map(|p| p.y).collect();
+                let span = (ys.iter().copied().fold(1.0, f32::min), ys.iter().copied().fold(0.0, f32::max));
+                Source::Game(self.games.arena.clone(), span)
+            }
+            false => self.source("", &s.effect, &s.tuning()),
         };
+        let testing_or_game = testing || self.in_match.get();
         self.stage.update(|show| {
             show.source = source;
-            show.clock = show.clock.with_speed(if testing { 1.0 } else { s.tuning().rate() });
+            show.clock = show.clock.with_speed(if testing_or_game { 1.0 } else { s.tuning().rate() });
             show.brightness = if testing { 1.0 } else { (s.brightness / 100.0) as f32 };
             show.lights = s.lights || testing;
         });
     }
 
+    /// The light of an effect, for the lamps. `slot` is the device it is for.
+    fn source(&self, slot: &str, effect: &Choice, tuning: &Tuning) -> Source {
+        match effect {
+            Choice::Built(e) => tuning.source(*e),
+            Choice::Screen => self.screen.source(),
+            Choice::Music(m) => tuning.music(*m, Some(self.listener.heard.clone())),
+            Choice::Custom(id) => self.library.play(slot, self.settings().custom(id), library::shader_colors(tuning)),
+        }
+    }
+
+    /// The parts of a device that play something of their own.
+    fn own_parts(&self, item: &Item, own: &BTreeMap<String, Own>, make: impl Fn(&str, &Own) -> (Source, Clock)) -> Vec<player::Own> {
+        let one = |u: &Unit| {
+            let key = if own.contains_key(&u.id) { &u.id } else { &item.key };
+            let o = own.get(key)?;
+            let (source, clock) = make(key, o);
+            Some(player::Own { leds: u.leds.clone(), source, clock, level: (o.brightness / 100.0) as f32 })
+        };
+        item.units.iter().filter_map(one).collect()
+    }
+
+    /// What a scene would look like.
+    pub fn show_of(&self, scene: &Scene) -> Show {
+        let now = self.stage.get();
+        let mut show = crate::desk::relit(&now, self.preview(&scene.effect, &scene.tuning), (scene.brightness / 100.0) as f32, scene.lights);
+        for item in self.items.borrow().iter() {
+            if let Some(p) = show.parts.get_mut(&item.device.id) {
+                p.own = self.own_parts(item, &scene.own, |_, o| (self.preview(&o.effect, &o.tuning), now.clock));
+            }
+        }
+        show
+    }
+
     fn sync_parts(&self) {
         let s = self.settings();
+        // A match and the test line are for all lights.
+        let everywhere = self.in_match.get() || self.test_line.get();
+        self.clocks.borrow_mut().retain(|k, _| s.own.contains_key(k));
         let items = self.items.borrow();
         self.stage.update(|show| {
             let old = std::mem::take(&mut show.parts);
@@ -757,11 +879,23 @@ impl State {
                         points: Arc::new(i.points()),
                         level: if d.on { (d.level / 100.0) as f32 } else { 0.0 },
                         flash: old.get(&i.device.id).and_then(|p| p.flash.clone()),
+                        own: if everywhere {
+                            vec![]
+                        } else {
+                            self.own_parts(i, &s.own, |key, o| (self.source(key, &o.effect, &o.tuning), self.clock(key, &o.tuning)))
+                        },
                     };
                     (i.device.id, part)
                 })
                 .collect();
         });
+    }
+
+    fn clock(&self, unit: &str, tuning: &Tuning) -> Clock {
+        let mut clocks = self.clocks.borrow_mut();
+        let clock = clocks.entry(unit.to_string()).or_insert_with(|| Clock::new(tuning.rate()));
+        *clock = clock.with_speed(tuning.rate());
+        *clock
     }
 
     fn save_soon(self: &Rc<Self>) {

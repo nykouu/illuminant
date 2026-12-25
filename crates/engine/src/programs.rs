@@ -127,8 +127,8 @@ pub fn from_ps(text: &str) -> Vec<Program> {
         .collect()
 }
 
-/// Installed Steam games by name.
-pub fn steam_games(home: &Path) -> Vec<(String, u32)> {
+/// Where Steam keeps games.
+fn steam_folders(home: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = vec![];
     for steam in [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", "snap/steam/common/.local/share/Steam"] {
         let apps = home.join(steam).join("steamapps");
@@ -136,6 +136,21 @@ pub fn steam_games(home: &Path) -> Vec<(String, u32)> {
         folders.extend(values(&list, "path").map(|p| Path::new(&p).join("steamapps")));
         folders.push(apps);
     }
+    folders
+}
+
+/// The folder of an installed Steam game.
+pub fn steam_folder(home: &Path, app: u32) -> Option<PathBuf> {
+    steam_folders(home).into_iter().find_map(|f| {
+        let text = fs::read_to_string(f.join(format!("appmanifest_{app}.acf"))).ok()?;
+        let name = values(&text, "installdir").next().filter(|n| !n.contains('/'))?;
+        Some(f.join("common").join(name)).filter(|d| d.is_dir())
+    })
+}
+
+/// Installed Steam games by name.
+pub fn steam_games(home: &Path) -> Vec<(String, u32)> {
+    let folders = steam_folders(home);
     let mut games = BTreeMap::new();
     for file in folders.iter().filter_map(|f| fs::read_dir(f).ok()).flat_map(|d| d.flatten()) {
         let name = file.file_name().to_string_lossy().into_owned();

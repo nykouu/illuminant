@@ -436,6 +436,7 @@ fn preferences(state: &Rc<State>, window: &adw::ApplicationWindow) {
         group.add(&row);
     }
     page.add(&group);
+    page.add(&crate::home::section(state));
     dialog.add(&page);
     dialog.present(Some(window));
     // The tray can come and go while this is open.

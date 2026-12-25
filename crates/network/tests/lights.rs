@@ -84,7 +84,7 @@ fn play(light: NetLight, leds: usize, test: impl FnOnce(&mut Session)) {
     assert!(device.streaming_mode().is_some());
     let points = Arc::new(vec![Point { x: 0.5, y: 0.5 }; leds]);
     stage.update(|s| {
-        s.parts.insert(device.id, Part { points, level: 1.0, flash: None });
+        s.parts.insert(device.id, Part { points, level: 1.0, flash: None, own: vec![] });
     });
     test(&mut session);
     let started = Instant::now();

@@ -6,6 +6,7 @@
 mod discover;
 mod govee;
 mod hue;
+pub mod mqtt;
 mod nanoleaf;
 mod session;
 mod wled;

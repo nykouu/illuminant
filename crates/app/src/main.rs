@@ -1,11 +1,15 @@
+mod accent;
 mod custom;
 mod desk;
 mod devices_page;
 mod effects_page;
+mod games;
+mod home;
 mod host;
 mod import;
 mod layout_page;
 mod library;
+mod listen;
 mod network_page;
 mod profiles;
 mod scenes_page;

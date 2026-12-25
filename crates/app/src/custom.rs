@@ -59,10 +59,9 @@ fn say(toasts: &adw::ToastOverlay, text: &str) {
 /// Adds the effect to the list and plays it.
 fn finish(state: &Rc<State>, id: String, name: String, kind: CustomKind) {
     state.change(Change::Light, |s| {
-        s.effect = Choice::Custom(id.clone());
-        s.lights = true;
-        s.custom.push(Custom { id, name, kind });
+        s.custom.push(Custom { id: id.clone(), name, kind });
     });
+    state.choose(Choice::Custom(id));
 }
 
 pub fn add_file(state: &Rc<State>, toasts: &adw::ToastOverlay, path: &Path) {
@@ -124,7 +123,7 @@ pub fn controls(state: &Rc<State>) -> gtk::Box {
     column.append(&edit);
     column.append(&delete);
 
-    let current = |st: &State| match &st.settings().effect {
+    let current = |st: &State| match &st.looks().0 {
         Choice::Custom(id) => st.settings().custom(id).cloned(),
         _ => None,
     };

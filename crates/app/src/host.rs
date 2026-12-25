@@ -121,6 +121,26 @@ pub fn undo_access() -> Option<String> {
     quiet(find).map(|_| format!("sudo rm {RULES} {MODULES}"))
 }
 
+/// Writes a file on the system, or takes it away. The folder above it has to
+/// be there already.
+pub fn set_file(path: &Path, text: Option<&str>) -> Result<(), String> {
+    use std::io::Write;
+    let mut c = command("sh");
+    match text {
+        Some(_) => c.args(["-c", "d=$(dirname \"$1\"); [ -d \"$(dirname \"$d\")\" ] && mkdir -p \"$d\" && cat > \"$1\"", "sh"]),
+        None => c.args(["-c", "rm -f \"$1\"", "sh"]),
+    };
+    c.arg(path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    let sent = child.stdin.take().map(|mut i| i.write_all(text.unwrap_or("").as_bytes()));
+    let done = child.wait_with_output().map_err(|e| e.to_string())?;
+    let written = text.is_none() || matches!(sent, Some(Ok(())));
+    if done.status.success() && written {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&done.stderr).lines().last().unwrap_or("its folder is missing").to_string())
+}
+
 /// Menu entries of the system, which a Flatpak has to read by itself.
 pub struct MenuEntry {
     pub id: String,

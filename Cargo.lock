@@ -881,6 +881,7 @@ dependencies = [
  "libadwaita",
  "libloading",
  "rustix",
+ "serde_json",
  "wayland-client",
  "wayland-protocols-wlr",
 ]

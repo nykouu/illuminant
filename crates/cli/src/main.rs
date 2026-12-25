@@ -262,7 +262,7 @@ fn run(a: &Args) -> Res<()> {
                 "it has no direct control mode"
             } else {
                 before.entry(d.id).or_insert_with(|| d.clone());
-                let part = Part { points: Arc::new(p), level: 1.0, flash: None };
+                let part = Part { points: Arc::new(p), level: 1.0, flash: None, own: vec![] };
                 stage.update(|show| {
                     show.parts.insert(d.id, part);
                 });
