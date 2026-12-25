@@ -10,6 +10,7 @@ mod network_page;
 mod profiles;
 mod scenes_page;
 mod shader;
+mod sleep;
 mod state;
 mod tray;
 mod window;

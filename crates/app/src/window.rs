@@ -15,6 +15,7 @@ pub struct Main {
 impl Main {
     pub fn new(app: &adw::Application) -> Rc<Main> {
         let state = State::new();
+        crate::sleep::follow(&state);
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Illuminant")

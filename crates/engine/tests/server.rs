@@ -41,6 +41,20 @@ fn lights_change_and_come_back() {
     for d in look() {
         assert!(d.colors.iter().all(|c| *c == Rgb(250, 0, 0)), "{} did not change", d.name);
     }
+
+    // Dark by the time it says so, and staying that way until it wakes up.
+    session.sleep().recv_timeout(Duration::from_secs(5)).unwrap();
+    for _ in 0..2 {
+        for d in look() {
+            assert!(d.colors.iter().all(|c| *c == Rgb::BLACK), "{} stayed on", d.name);
+        }
+        std::thread::sleep(Duration::from_secs(4));
+    }
+    session.wake();
+    std::thread::sleep(Duration::from_secs(1));
+    for d in look() {
+        assert!(d.colors.iter().all(|c| *c == Rgb(250, 0, 0)), "{} did not wake up", d.name);
+    }
     session.stop();
     std::thread::sleep(Duration::from_millis(500));
     for (d, old) in look().iter().zip(&before) {

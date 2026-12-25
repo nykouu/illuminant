@@ -109,7 +109,8 @@ an OpenRGB server running (`~/.local/lib/illuminant/openrgb --server`).
 
 Effects are streamed and never saved to a device's memory. Devices without a
 "Direct" or "Custom" per-LED mode are skipped. On quit, the lighting from
-before comes back.
+before comes back. Before the computer sleeps the lights go off, as memory and some
+other devices stay powered, and they go on again when it wakes up.
 
 ```bash
 cargo test --workspace

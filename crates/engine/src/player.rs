@@ -285,6 +285,28 @@ fn stream(client: &Client, device: &Device, stage: &Stage, stop: &AtomicBool, st
     Ok(())
 }
 
+/// Turns devices off and returns once they have written it. Their player has
+/// to be stopped.
+pub fn darken(client: &Client, devices: &[Device]) {
+    std::thread::scope(|all| {
+        for d in devices {
+            all.spawn(move || {
+                let mut sender = client.frames(d.id);
+                let dark = vec![Rgb::BLACK; d.colors.len()];
+                // A frame is only taken once the one before is written, so
+                // when the third is, the first has reached the lights. It also
+                // gets past a queue that missed one.
+                for _ in 0..3 {
+                    if let Err(e) = sender.send(&dark, Duration::from_millis(600)) {
+                        eprintln!("Couldn't turn off {}: {e}", d.name);
+                        return;
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// Puts back the mode and colours a device had when it was read.
 pub fn restore(client: &Client, before: &Device) -> Result<(), Error> {
     let Some(mode) = before.modes.get(before.active_mode) else { return Ok(()) };

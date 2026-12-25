@@ -1,7 +1,7 @@
 //! Keeps the lights going in the background: connects to OpenRGB, follows
 //! device changes, reconnects, and puts everything back at the end.
 
-use crate::player::{restore, Player, Stage, Stats};
+use crate::player::{darken, restore, Player, Stage, Stats};
 use illuminant_client::{Client, Device, Error};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -25,6 +25,9 @@ enum Command {
     Resize(u32, Vec<(u32, u32)>),
     Rescan,
     Retry,
+    /// Dropped or answered once the lights are off.
+    Sleep(Sender<()>),
+    Wake,
     Quit,
 }
 
@@ -81,6 +84,20 @@ impl Session {
         let _ = self.commands.send(Command::Retry);
     }
 
+    /// Turns the lights off until `wake`, for when the computer sleeps: some
+    /// devices, like memory, stay powered and would keep the last colours.
+    /// The receiver hears back, or is closed, when that's done.
+    pub fn sleep(&self) -> Receiver<()> {
+        let (done, wait) = channel();
+        let _ = self.commands.send(Command::Sleep(done));
+        wait
+    }
+
+    /// Goes on after `sleep`.
+    pub fn wake(&self) {
+        let _ = self.commands.send(Command::Wake);
+    }
+
     /// Puts the previous lighting back and ends the connection.
     pub fn stop(&mut self) {
         let _ = self.commands.send(Command::Quit);
@@ -130,6 +147,32 @@ fn work(addr: &str, stage: &Stage, shared: &Shared, inbox: &Receiver<Command>) {
     }
 }
 
+enum Morning {
+    Awake,
+    Lost,
+    Quit,
+}
+
+/// Waits for `Session::wake`.
+fn asleep(client: &Client, inbox: &Receiver<Command>) -> Morning {
+    loop {
+        match inbox.recv_timeout(RETRY) {
+            Ok(Command::Wake) => return Morning::Awake,
+            Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return Morning::Quit,
+            _ if !client.is_connected() => return Morning::Lost,
+            _ => {}
+        }
+    }
+}
+
+fn put_back(client: &Client, before: &HashMap<u32, Device>) {
+    for d in before.values() {
+        if let Err(e) = restore(client, d) {
+            eprintln!("Couldn't restore {}: {e}", d.name);
+        }
+    }
+}
+
 /// Runs until the connection is lost, or returns true to quit.
 fn serve(client: &Client, stage: &Stage, shared: &Shared, inbox: &Receiver<Command>) -> bool {
     let mut before: HashMap<u32, Device> = HashMap::new();
@@ -154,7 +197,7 @@ fn serve(client: &Client, stage: &Stage, shared: &Shared, inbox: &Receiver<Comma
         }
         shared.set(Status::Online, devices);
 
-        let mut player = Player::start(client, playing, stage);
+        let mut player = Player::start(client, playing.clone(), stage);
         let started = Instant::now();
         *shared.stats.lock().unwrap() = player.stats.iter().map(|(d, s)| (d.id, s.clone())).collect();
 
@@ -162,12 +205,22 @@ fn serve(client: &Client, stage: &Stage, shared: &Shared, inbox: &Receiver<Comma
             match inbox.recv_timeout(Duration::from_millis(100)) {
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => {
                     player.stop();
-                    for d in before.values() {
-                        if let Err(e) = restore(client, d) {
-                            eprintln!("Couldn't restore {}: {e}", d.name);
+                    put_back(client, &before);
+                    return true;
+                }
+                Ok(Command::Sleep(done)) => {
+                    player.stop();
+                    darken(client, &playing);
+                    let _ = done.send(());
+                    match asleep(client, inbox) {
+                        // Starts over, as devices can forget their mode.
+                        Morning::Awake => break,
+                        Morning::Lost => return false,
+                        Morning::Quit => {
+                            put_back(client, &before);
+                            return true;
                         }
                     }
-                    return true;
                 }
                 Ok(Command::Resize(device, zones)) => {
                     player.stop();
@@ -181,7 +234,7 @@ fn serve(client: &Client, stage: &Stage, shared: &Shared, inbox: &Receiver<Comma
                 Ok(Command::Rescan) => {
                     let _ = client.rescan();
                 }
-                Ok(Command::Retry) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Command::Retry | Command::Wake) | Err(RecvTimeoutError::Timeout) => {}
             }
             if !client.is_connected() {
                 return false;

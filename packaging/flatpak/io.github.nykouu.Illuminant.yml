@@ -18,6 +18,8 @@ finish-args:
   # Runs commands on the system: the password prompt for device access, and
   # looking for running games and programs for profiles
   - --talk-name=org.freedesktop.Flatpak
+  # Turns the lights off before the computer sleeps
+  - --system-talk-name=org.freedesktop.login1
   # Start at Login
   - --filesystem=~/.config/autostart:create
   # Names and icons of installed programs and Steam games, for profiles

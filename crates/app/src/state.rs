@@ -166,6 +166,7 @@ pub struct State {
     checking: Cell<bool>,
     /// How often in a row the active profile was found to be over.
     over: Cell<u32>,
+    asleep: Cell<bool>,
 }
 
 impl State {
@@ -194,6 +195,7 @@ impl State {
             tray_shown: Cell::new(None),
             checking: Cell::new(false),
             over: Cell::new(0),
+            asleep: Cell::new(false),
         });
         state.sync_light();
 
@@ -576,6 +578,50 @@ impl State {
                 eprintln!("Couldn't start OpenRGB: {e}");
             }
             self.tell(Change::Devices);
+        }
+    }
+
+    /// Turns the lights off before the computer sleeps, and lets network
+    /// lights go back to what they did before. Done when that is, or after a
+    /// few seconds: the system doesn't wait for long.
+    pub async fn sleep(self: &Rc<Self>) {
+        if self.asleep.replace(true) {
+            return;
+        }
+        let dark = self.session.borrow().as_ref().map(|s| s.sleep());
+        let (done, network) = async_channel::bounded::<()>(1);
+        if let Some(mut n) = self.network.borrow_mut().take() {
+            let me = self.clone();
+            glib::spawn_future_local(async move {
+                let stopped = gio::spawn_blocking(move || {
+                    n.stop();
+                    n
+                });
+                if let Ok(mut n) = stopped.await {
+                    // Woken up already?
+                    if !me.asleep.get() {
+                        n.set(&me.settings().network);
+                    }
+                    *me.network.borrow_mut() = Some(n);
+                }
+                drop(done);
+            });
+        } else {
+            drop(done);
+        }
+        if let Some(dark) = dark {
+            let _ = gio::spawn_blocking(move || dark.recv_timeout(Duration::from_secs(3))).await;
+        }
+        let _ = glib::future_with_timeout(Duration::from_secs(1), network.recv()).await;
+    }
+
+    pub fn wake(&self) {
+        if !self.asleep.replace(false) {
+            return;
+        }
+        self.with_session(|s| s.wake());
+        if let Some(n) = &mut *self.network.borrow_mut() {
+            n.set(&self.settings().network);
         }
     }
 
