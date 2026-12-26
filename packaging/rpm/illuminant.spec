@@ -7,7 +7,7 @@
 %global openrgb 8e16de27858cf2be6af54a33ce003df74cb9fd3e
 
 Name:           illuminant
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Control RGB lighting
 # Illuminant is GPL-3.0-or-later and OpenRGB GPL-2.0-or-later; the vendored
@@ -105,6 +105,9 @@ udevadm trigger 2>/dev/null || :
 %{_datadir}/icons/hicolor/*/apps/io.github.nykouu.Illuminant.*
 
 %changelog
+* Fri Dec 25 2026 nykouu <nykouu@users.noreply.github.com> - 0.2.0-1
+- First public release: effects, screen and music lights, network lights, games and Home Assistant
+
 * Fri Dec 25 2026 nykouu <nykouu@users.noreply.github.com> - 0.1.0-1
 - First release
 
