@@ -117,23 +117,29 @@ then go back to what they did before. Everything stays on your computer.
 | Forza Horizon and Motorsport | Revs, when to change gears | Data Out to `127.0.0.1`, port `27655` |
 | F1 23 to 25 | Revs, when to change gears, flags | UDP Telemetry on, port `20777` |
 | BeamNG.drive | Revs, indicators | OutGauge to `127.0.0.1`, port `4444` |
+| DiRT Rally 1 and 2, DiRT 4 | Revs, when to change gears | Restart it |
+| Assetto Corsa, Competizione, EVO and Rally, Le Mans Ultimate, Automobilista 2, Project CARS 2, RaceRoom | Revs, when to change gears, flags | Restart it |
 | Euro and American Truck Simulator | Brake lights, indicators, driving too fast | Accept the SDK message |
 | Elite Dangerous | Shields, danger, heat, jumps, docking | |
 | War Thunder | Throttle, tight turns, the tank's crew | |
 | osu! | Health, combos, misses | Run [tosu](https://github.com/tosuapp/tosu) alongside |
 
-Counter-Strike 2, Dota 2 and Rocket League get a small settings file, and the
-truck simulators a plugin (`kits/truck.c`), when you switch them on. The rest
-only needs listening. Rocket League tells others how much boost you have only
+Counter-Strike 2, Dota 2 and Rocket League get a small settings file, DiRT a
+changed line in its own, and the truck simulators a plugin (`kits/truck.c`),
+when you switch them on. The racing simulators share what the car does only with
+Windows programs, so they get a small service (`kits/race.c`) that Proton starts
+along with the game. It passes that on and doesn't touch the game. EVO shares no
+flags with it, and in Project CARS 2 and Automobilista 2 "Shared Memory" has to be
+on in the system settings. The rest only needs listening. Rocket League tells others how much boost you have only
 while you are watching, so that isn't shown.
 
-### Razer Chroma and Logitech
+### Lighting brands
 
-Many Windows games come with lighting for these brands. "Look for Games" goes
-through your games from Steam and Heroic and lists the ones that do. Switching
-one on puts a stand-in for the brand's library into the Windows that Proton
-keeps for that game; switching it off takes it away again. Keyboard effects are
-spread over your other lights.
+Many Windows games come with lighting for Razer Chroma, Logitech, SteelSeries
+GameSense or Alienware's AlienFX. "Look for Games" goes through your games from
+Steam and Heroic and lists the ones that do. Switching one on puts stand-ins for
+the brands' software into the Windows that Proton keeps for that game; switching
+it off takes them away again. Keyboard effects are spread over your other lights.
 
 - Only use it for games you play alone. Games that come with protection against
   cheating are left out, but Illuminant can't know about all of them.

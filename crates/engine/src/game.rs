@@ -23,6 +23,8 @@ pub enum Game {
     Forza,
     F1,
     Beamng,
+    Dirt,
+    Simulators,
     Trucks,
     Elite,
     WarThunder,
@@ -30,7 +32,7 @@ pub enum Game {
 }
 
 impl Game {
-    pub const ALL: [Game; 12] = [
+    pub const ALL: [Game; 14] = [
         Game::Cs2,
         Game::Dota2,
         Game::Tf2,
@@ -39,6 +41,8 @@ impl Game {
         Game::Forza,
         Game::F1,
         Game::Beamng,
+        Game::Dirt,
+        Game::Simulators,
         Game::Trucks,
         Game::Elite,
         Game::WarThunder,
@@ -55,6 +59,8 @@ impl Game {
             Game::Forza => "Forza",
             Game::F1 => "F1",
             Game::Beamng => "BeamNG.drive",
+            Game::Dirt => "DiRT",
+            Game::Simulators => "Racing Simulators",
             Game::Trucks => "Euro and American Truck Simulator",
             Game::Elite => "Elite Dangerous",
             Game::WarThunder => "War Thunder",
@@ -64,7 +70,10 @@ impl Game {
 
     /// Whether an installed game with this name is meant.
     pub fn is_called(self, title: &str) -> bool {
+        let starts = |names: &[&str]| names.iter().any(|n| title.to_lowercase().starts_with(n));
         match self {
+            Game::Dirt => starts(&["dirt rally", "dirt 4"]),
+            Game::Simulators => starts(&["assetto corsa", "le mans ultimate", "automobilista 2", "project cars 2", "raceroom"]),
             Game::F1 => title.starts_with("F1® 2") || title.starts_with("F1 2"),
             Game::Trucks => title.starts_with("Euro Truck Simulator 2") || title.starts_with("American Truck Simulator"),
             _ => title.replace(['®', '™'], "").starts_with(self.name()),
@@ -459,6 +468,8 @@ mod tests {
         assert_eq!(who("Forza Horizon 5"), Some(Game::Forza));
         assert_eq!(who("Rocket League®"), Some(Game::RocketLeague));
         assert_eq!(who("Euro Truck Simulator 2"), Some(Game::Trucks));
+        assert_eq!((who("DiRT Rally 2.0"), who("DIRT 5")), (Some(Game::Dirt), None));
+        assert_eq!((who("Assetto Corsa Competizione"), who("Automobilista")), (Some(Game::Simulators), None));
         assert_eq!(who("Hades"), None);
     }
 

@@ -11,5 +11,6 @@ pub mod music;
 pub mod player;
 pub mod profiles;
 pub mod programs;
+pub mod sense;
 pub mod session;
 pub mod settings;

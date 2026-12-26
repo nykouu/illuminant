@@ -3,6 +3,7 @@
 
 use crate::state::own_openrgb;
 use gtk::{gio, glib};
+use illuminant_engine::installed::{registry, Entry};
 use illuminant_engine::programs::{self, Program};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -155,36 +156,69 @@ fn is_folder(path: &Path) -> bool {
     quiet(c).is_some()
 }
 
-/// Puts the stand-ins for Razer's and Logitech's libraries into the Windows of
-/// a game, or takes them away.
-pub fn set_kits(prefix: &Path, on: bool) -> Result<(), String> {
+/// How our own files are recognized: they all have this in them.
+const MARK: &[u8] = b"Illuminant stand-in";
+const STEELSERIES: &str = "drive_c/ProgramData/SteelSeries/SteelSeries Engine 3";
+
+/// Puts the stand-ins for the software of Razer, Logitech, SteelSeries and
+/// Alienware into the Windows of a game, or takes them away. `address` is where
+/// SteelSeries games find us.
+pub fn set_kits(prefix: &Path, address: &str, on: bool) -> Result<(), String> {
     const RAZER: [&[u8]; 2] = [include_bytes!("../../../kits/bin/chroma64.dll"), include_bytes!("../../../kits/bin/chroma32.dll")];
     const LOGITECH: [&[u8]; 2] = [include_bytes!("../../../kits/bin/logitech64.dll"), include_bytes!("../../../kits/bin/logitech32.dll")];
+    const ALIENWARE: [&[u8]; 2] = [include_bytes!("../../../kits/bin/alienfx64.dll"), include_bytes!("../../../kits/bin/alienfx32.dll")];
     let windows = prefix.join("drive_c/windows");
     let (main, small) = (windows.join("system32"), windows.join("syswow64"));
-    if !is_folder(&main) {
-        return if on { Err("start the game once first".into()) } else { Ok(()) };
-    }
-    // Wine writes its registry back when it closes, over whatever is there.
-    let mut busy = command("sh");
-    busy.args(["-c", "ps -U \"$(id -u)\" -o comm= | grep -q '^wineserver'"]);
-    if quiet(busy).is_some() {
-        return Err("close all Windows games and their launchers first".into());
-    }
     let both = is_folder(&small);
-    let files = if both {
+    let mut files = if both {
         vec![
-            (main.join("RzChromaSDK64.dll"), RAZER[0]),
-            (small.join("RzChromaSDK.dll"), RAZER[1]),
-            (main.join("LogitechLed.dll"), LOGITECH[0]),
-            (small.join("LogitechLed.dll"), LOGITECH[1]),
+            (main.join("RzChromaSDK64.dll"), RAZER[0].to_vec()),
+            (small.join("RzChromaSDK.dll"), RAZER[1].to_vec()),
+            (main.join("LogitechLed.dll"), LOGITECH[0].to_vec()),
+            (small.join("LogitechLed.dll"), LOGITECH[1].to_vec()),
+            (main.join("LightFX.dll"), ALIENWARE[0].to_vec()),
+            (small.join("LightFX.dll"), ALIENWARE[1].to_vec()),
         ]
     } else {
-        vec![(main.join("RzChromaSDK.dll"), RAZER[1]), (main.join("LogitechLed.dll"), LOGITECH[1])]
+        vec![
+            (main.join("RzChromaSDK.dll"), RAZER[1].to_vec()),
+            (main.join("LogitechLed.dll"), LOGITECH[1].to_vec()),
+            (main.join("LightFX.dll"), ALIENWARE[1].to_vec()),
+        ]
     };
-    let mark = b"Illuminant stand-in";
-    let ours = |b: &[u8]| b.windows(mark.len()).any(|w| w == mark);
-    let taken = "software from Razer or Logitech is installed there";
+    let folder = prefix.join(STEELSERIES);
+    let known = format!("{{\"address\": \"{address}\", \"from\": \"{}\"}}\n", String::from_utf8_lossy(MARK));
+    files.push((folder.join("coreProps.json"), known.into_bytes()));
+    if on && is_folder(&main) {
+        let mut make = command("mkdir");
+        make.arg("-p").arg(&folder);
+        quiet(make).ok_or("a folder can’t be made there")?;
+    }
+    let done = put(prefix, Entry::Kits, both, files, on);
+    if !on || done.is_err() {
+        // Only goes if nothing else is in them.
+        let mut remove = command("rmdir");
+        remove.arg(&folder).arg(folder.parent().unwrap_or(&folder));
+        quiet(remove);
+    }
+    done
+}
+
+/// The same for the service that reads racing simulators.
+pub fn set_race(prefix: &Path, on: bool) -> Result<(), String> {
+    let main = prefix.join("drive_c/windows/system32");
+    if on && is_folder(&main) && !is_folder(&prefix.join("drive_c/windows/syswow64")) {
+        return Err("its Windows is a 32-bit one".into());
+    }
+    put(prefix, Entry::Race, true, vec![(main.join("illuminant-race.exe"), include_bytes!("../../../kits/bin/race64.exe").to_vec())], on)
+}
+
+fn put(prefix: &Path, entry: Entry, both: bool, files: Vec<(PathBuf, Vec<u8>)>, on: bool) -> Result<(), String> {
+    if !is_folder(&prefix.join("drive_c/windows/system32")) {
+        return if on { Err("start the game once first".into()) } else { Ok(()) };
+    }
+    let ours = |b: &[u8]| b.windows(MARK.len()).any(|w| w == MARK);
+    let taken = "other software for lighting is installed there";
     let mut change = vec![];
     for (path, file) in files {
         match read_file(&path) {
@@ -195,14 +229,23 @@ pub fn set_kits(prefix: &Path, on: bool) -> Result<(), String> {
             _ => (),
         }
     }
-    let registry = prefix.join("system.reg");
-    let old = read_file(&registry).and_then(|b| String::from_utf8(b).ok()).ok_or("its registry can’t be read")?;
-    let new = illuminant_engine::installed::registry(&old, on, on, both).ok_or(taken)?;
+    let place = prefix.join("system.reg");
+    let old = read_file(&place).and_then(|b| String::from_utf8(b).ok()).ok_or("its registry can’t be read")?;
+    let new = registry(&old, entry, on, both).ok_or(taken)?;
+    if new == old && change.is_empty() {
+        return Ok(());
+    }
+    // Wine writes its registry back when it closes, over whatever is there.
+    let mut busy = command("sh");
+    busy.args(["-c", "ps -U \"$(id -u)\" -o comm= | grep -q '^wineserver'"]);
+    if quiet(busy).is_some() {
+        return Err("close all Windows games and their launchers first".into());
+    }
     if new != old {
-        set_file(&registry, Some(new.as_bytes()))?;
+        set_file(&place, Some(new.as_bytes()))?;
     }
     for (path, file) in change {
-        set_file(&path, file)?;
+        set_file(&path, file.as_deref())?;
     }
     Ok(())
 }
@@ -293,7 +336,7 @@ mod tests {
     fn sets_and_removes_kits() {
         let prefix = std::env::temp_dir().join(format!("illuminant-kits-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&prefix);
-        assert!(set_kits(&prefix, true).is_err() && set_kits(&prefix, false).is_ok());
+        assert!(set_kits(&prefix, "x:1", true).is_err() && set_kits(&prefix, "x:1", false).is_ok());
         let windows = prefix.join("drive_c/windows");
         let count = || ["system32", "syswow64"].iter().map(|d| std::fs::read_dir(windows.join(d)).unwrap().count()).sum::<usize>();
         for d in ["system32", "syswow64"] {
@@ -302,15 +345,20 @@ mod tests {
         let old = "WINE REGISTRY Version 2\n\n#arch=win64\n\n[Software\\\\A] 1\n@=\"x\"\n";
         std::fs::write(prefix.join("system.reg"), old).unwrap();
         // (Somebody may be running Wine while this is tested.)
-        if set_kits(&prefix, true).is_ok() {
-            assert_eq!(count(), 4);
-            set_kits(&prefix, true).unwrap();
-            set_kits(&prefix, false).unwrap();
+        if set_kits(&prefix, "x:1", true).is_ok() {
+            assert_eq!(count(), 6);
+            assert!(prefix.join(STEELSERIES).join("coreProps.json").is_file());
+            set_race(&prefix, true).unwrap();
+            assert_eq!(count(), 7);
+            set_race(&prefix, false).unwrap();
+            set_kits(&prefix, "x:1", true).unwrap();
+            set_kits(&prefix, "x:1", false).unwrap();
             assert_eq!(count(), 0);
+            assert!(!prefix.join("drive_c/ProgramData/SteelSeries").exists());
             assert_eq!(std::fs::read_to_string(prefix.join("system.reg")).unwrap().trim_end(), old.trim_end());
             // Razer's own file stays, and nothing else changes.
             std::fs::write(windows.join("system32/RzChromaSDK64.dll"), "Razer").unwrap();
-            assert!(set_kits(&prefix, true).is_err() && set_kits(&prefix, false).is_ok());
+            assert!(set_kits(&prefix, "x:1", true).is_err() && set_kits(&prefix, "x:1", false).is_ok());
             assert_eq!(count(), 1);
         }
         std::fs::remove_dir_all(&prefix).unwrap();

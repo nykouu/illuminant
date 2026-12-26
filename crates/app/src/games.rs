@@ -50,6 +50,7 @@ impl Games {
         games.on.iter().for_each(|g| feed.game(*g));
         if !games.kits.is_empty() {
             feed.kits();
+            feed.sense();
         }
         if games.web {
             feed.chroma_web();
@@ -75,6 +76,12 @@ fn words(game: Game) -> String {
         Game::Forza => format!("Revs and when to change gears. In its settings, turn on Data Out to 127.0.0.1, port {}.", feeds::FORZA),
         Game::F1 => "Revs, when to change gears, and flags. Turn on UDP Telemetry in its settings; port 20777.".into(),
         Game::Beamng => "Revs and indicators. In its settings under Other, turn on OutGauge to 127.0.0.1, port 4444.".into(),
+        Game::Dirt => "Revs and when to change gears, in DiRT Rally 1 and 2 and DiRT 4. Restart the game after changing this.".into(),
+        Game::Simulators => {
+            "Revs, when to change gears, and flags, in Assetto Corsa and those after it, Le Mans Ultimate, Automobilista 2, Project CARS 2 and RaceRoom. \
+                             After installing another one, switch this off and on again."
+                .into()
+        }
         Game::Trucks => "Brake lights, indicators and driving too fast. Say OK when the game asks about advanced SDK features.".into(),
         Game::Elite => "Shields, danger, heat, jumps and docking.".into(),
         Game::WarThunder => "Throttle and tight turns in planes, the crew in tanks.".into(),
@@ -116,6 +123,11 @@ fn files(game: Game, token: &str) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 fn set_files(game: Game, token: &str, on: bool) -> Result<(), String> {
+    match game {
+        Game::Dirt => return set_dirt(on),
+        Game::Simulators => return set_simulators(on),
+        _ => (),
+    }
     for (path, content) in files(game, token) {
         // Another program may have set up the same thing already.
         let old = std::fs::read(&path).ok();
@@ -129,6 +141,55 @@ fn set_files(game: Game, token: &str, on: bool) -> Result<(), String> {
         host::set_file(&path, on.then_some(&content[..]))?;
     }
     Ok(())
+}
+
+/// The simulators get a helper into their Windows.
+fn set_simulators(on: bool) -> Result<(), String> {
+    let prefixes: Vec<PathBuf> = feeds::places(Game::Simulators).into_iter().filter_map(|g| g.prefix).collect();
+    if on && prefixes.is_empty() {
+        return Err("start one of the games with Proton once first".into());
+    }
+    prefixes.iter().try_for_each(|p| host::set_race(p, on))
+}
+
+/// The DiRT games have it in a settings file that is there after the first
+/// start.
+fn set_dirt(on: bool) -> Result<(), String> {
+    let mut any = false;
+    for documents in feeds::places(Game::Dirt).into_iter().filter_map(|g| g.prefix).map(|p| p.join("drive_c/users/steamuser/Documents/My Games")) {
+        for game in std::fs::read_dir(documents).into_iter().flatten().flatten().map(|d| d.path()) {
+            for name in ["hardware_settings_config.xml", "hardware_settings_config_vr.xml"] {
+                let path = game.join("hardwaresettings").join(name);
+                let Ok(old) = std::fs::read_to_string(&path) else { continue };
+                let new = dirt_settings(&old, on)?;
+                any = true;
+                if new != old {
+                    host::set_file(&path, Some(new.as_bytes()))?;
+                }
+            }
+        }
+    }
+    if on && !any {
+        return Err("start the game once first".into());
+    }
+    Ok(())
+}
+
+/// Changes where the game reports to. Fails if that is somebody else already.
+fn dirt_settings(text: &str, on: bool) -> Result<String, String> {
+    let start = text.find("<udp ").ok_or("its settings file looks different")?;
+    let end = start + text[start..].find("/>").ok_or("its settings file looks different")? + 2;
+    let old = &text[start..end];
+    let ours = old.contains(&format!("port=\"{}\"", feeds::DIRT));
+    let busy = old.contains("enabled=\"true\"") && !ours;
+    let new = match on {
+        true if busy => return Err("another program gets its telemetry already".into()),
+        true => format!("<udp enabled=\"true\" extradata=\"3\" ip=\"127.0.0.1\" port=\"{}\" delay=\"1\" />", feeds::DIRT),
+        // As the game makes it
+        false if ours => "<udp enabled=\"false\" extradata=\"0\" ip=\"127.0.0.1\" port=\"20777\" delay=\"1\" />".into(),
+        false => old.into(),
+    };
+    Ok(format!("{}{new}{}", &text[..start], &text[end..]))
 }
 
 /// Whether Rocket League's settings make it report already, where we listen.
@@ -237,7 +298,7 @@ fn switch(state: &Rc<State>, game: Game, found: bool) -> adw::SwitchRow {
     let on = state.settings().games.on.contains(&game);
     let row = adw::SwitchRow::builder().title(game.name()).subtitle(words(game)).active(on).build();
     // These need a file, or are read from one.
-    let file = matches!(game, Game::Cs2 | Game::Dota2 | Game::Tf2 | Game::RocketLeague | Game::Trucks | Game::Elite);
+    let file = matches!(game, Game::Cs2 | Game::Dota2 | Game::Tf2 | Game::RocketLeague | Game::Dirt | Game::Simulators | Game::Trucks | Game::Elite);
     row.set_sensitive(found || on || !file);
     let st = state.clone();
     slow_switch(&row, move |on| {
@@ -265,9 +326,9 @@ fn switch(state: &Rc<State>, game: Game, found: bool) -> adw::SwitchRow {
 /// Games made for Razer Chroma or Logitech.
 fn kits(state: &Rc<State>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
-        .title("Razer Chroma and Logitech")
+        .title("Lighting Brands")
         .description(
-            "Windows games with lighting for these brands can use yours instead. Illuminant puts a file into the game’s Proton folder. \
+            "Windows games with lighting for Razer, Logitech, SteelSeries or Alienware can use yours instead. Illuminant puts files into the game’s Proton folder. \
              Only do this for games you play alone: games with protection against cheating may take it for a cheat.",
         )
         .build();
@@ -296,7 +357,7 @@ fn kits(state: &Rc<State>) -> adw::PreferencesGroup {
         }
         // Switched on, but gone or not looked for again
         for k in kept.iter().filter(|k| !games.iter().any(|(g, m)| m.any() && g.prefix.as_ref() == Some(&k.prefix))) {
-            let made = Made { razer: true, logitech: true, ..Made::default() };
+            let made = Made::default();
             add(kit_row(&st, &Installed { name: k.name.clone(), folder: PathBuf::new(), prefix: Some(k.prefix.clone()) }, &made));
         }
         if looked && !games.iter().any(|g| g.1.any()) {
@@ -327,15 +388,13 @@ fn kits(state: &Rc<State>) -> adw::PreferencesGroup {
 
 fn kit_row(state: &Rc<State>, game: &Installed, made: &Made) -> gtk::Widget {
     let on = game.prefix.as_ref().is_some_and(|p| state.settings().games.kits.iter().any(|k| k.prefix == *p));
-    let brands = match (made.razer, made.logitech) {
-        (true, true) => "Razer Chroma and Logitech",
-        (false, true) => "Logitech",
-        _ => "Razer Chroma",
-    };
-    let file = made.razer || made.logitech;
+    let all = [(made.razer, "Razer Chroma"), (made.logitech, "Logitech"), (made.steelseries, "SteelSeries"), (made.alienware, "Alienware")];
+    let brands = all.iter().filter(|b| b.0).map(|b| b.1).collect::<Vec<_>>().join(", ");
+    let file = made.by_file();
     let (words, can) = match (made, &game.prefix) {
         (m, _) if m.guarded && file => (format!("{brands}. Has protection against cheating, so this stays off."), false),
         (_, None) if file => (format!("{brands}. Start it once with Proton first, then look again."), false),
+        _ if game.folder.as_os_str().is_empty() => ("Restart the game after changing this.".to_string(), true),
         _ if file => (format!("{brands}. Restart the game after changing this."), true),
         (m, _) if m.razer_web => ("Razer Chroma. Works with Chroma Without Files.".to_string(), false),
         _ => ("Razer Chroma. Only accepts Razer’s own file, so it can’t be used.".to_string(), false),
@@ -347,7 +406,7 @@ fn kit_row(state: &Rc<State>, game: &Installed, made: &Made) -> gtk::Widget {
         let (st, name, prefix) = (st.clone(), name.clone(), prefix.clone());
         async move {
             let p = prefix.clone();
-            off_main(move || host::set_kits(&p, on)).await?;
+            off_main(move || host::set_kits(&p, &format!("127.0.0.1:{}", feeds::SENSE), on)).await?;
             st.change(Change::Light, |s| {
                 s.games.kits.retain(|k| k.prefix != prefix);
                 if on {
@@ -363,6 +422,18 @@ fn kit_row(state: &Rc<State>, game: &Installed, made: &Made) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_where_dirt_reports_to() {
+        let old = "<motion_platform>\n  <dbox enabled=\"true\" />\n  <udp enabled=\"false\" extradata=\"0\" ip=\"127.0.0.1\" port=\"20777\" delay=\"1\" />\n</motion_platform>\n";
+        let new = dirt_settings(old, true).unwrap();
+        assert!(new.contains("<udp enabled=\"true\" extradata=\"3\" ip=\"127.0.0.1\" port=\"27658\"") && new.contains("<dbox enabled=\"true\" />"));
+        assert_eq!((dirt_settings(&new, true).unwrap(), dirt_settings(&new, false).unwrap()), (new.clone(), old.to_string()));
+        let theirs = old.replace("<udp enabled=\"false\"", "<udp enabled=\"true\"");
+        assert!(dirt_settings(&theirs, true).is_err());
+        assert_eq!(dirt_settings(&theirs, false).unwrap(), theirs);
+        assert!(dirt_settings("", true).is_err());
+    }
 
     #[test]
     fn respects_what_others_set_up() {

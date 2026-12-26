@@ -18,6 +18,9 @@ pub const FORZA: u16 = 27655;
 const KITS: u16 = 27656;
 const TRUCKS: u16 = 27657;
 const CHROMA_WEB: u16 = 54235;
+pub const DIRT: u16 = 27658;
+const RACE: u16 = 27659;
+pub const SENSE: u16 = 27660;
 
 #[derive(Clone)]
 pub struct Feed {
@@ -66,6 +69,17 @@ impl Feed {
         });
     }
 
+    /// Games made for SteelSeries find this address in a file of ours.
+    pub fn sense(&self) {
+        self.start(|f| {
+            f.serve(SENSE, |f, r| {
+                let answer = f.arena.kit(|k| if r.method == "POST" { k.sense.answer(&r.path, &r.json) } else { None });
+                f.heard();
+                answer
+            })
+        });
+    }
+
     pub fn chroma_web(&self) {
         let address = format!("localhost:{CHROMA_WEB}");
         self.start(move |f| {
@@ -84,6 +98,8 @@ impl Feed {
             Game::Forza => udp(FORZA, mood::forza),
             Game::F1 => udp(20777, mood::f1),
             Game::Beamng => udp(4444, mood::outgauge),
+            Game::Dirt => udp(DIRT, mood::dirt),
+            Game::Simulators => udp(RACE, mood::race),
             Game::Trucks => udp(TRUCKS, mood::truck),
             Game::Minecraft => udp(39571, |m, b| {
                 if let Ok(json) = serde_json::from_slice(b) {

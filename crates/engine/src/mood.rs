@@ -336,6 +336,40 @@ pub fn outgauge(m: &mut Mood, b: &[u8]) {
     m.sides = [warning || lamps & 1 << 5 != 0, warning || lamps & 1 << 6 != 0];
 }
 
+/// The DiRT games, with everything they offer: 66 numbers.
+pub fn dirt(m: &mut Mood, b: &[u8]) {
+    // (Both in tens of turns per minute)
+    let (Some(rpm), Some(max), Some(idle)) = (f32_at(b, 37 * 4), f32_at(b, 63 * 4), f32_at(b, 64 * 4)) else { return };
+    m.hear(max > 0.0, 3);
+    if m.on {
+        m.revving(rpm, idle, max);
+    }
+}
+
+/// What our helper reads out of racing simulators (`kits/race.c`).
+pub fn race(m: &mut Mood, b: &[u8]) {
+    let (Some(b"ILRACE1\0"), Some(rpm), Some(max), Some(on), Some(flag)) = (b.get(..8), f32_at(b, 8), f32_at(b, 12), b.get(16), b.get(17)) else { return };
+    m.hear(*on != 0, 3);
+    if !m.on {
+        return;
+    }
+    // Where the highest isn't known, it is learned.
+    m.high = if max > 1000.0 { max } else { m.high.max(rpm).max(6000.0) };
+    m.revving(rpm, m.high * 0.12, m.high);
+    m.flag = [
+        None,
+        Some(Light(0.0, 255.0, 60.0)),
+        Some(Light(0.0, 60.0, 255.0)),
+        Some(Light(255.0, 200.0, 0.0)),
+        Some(RED),
+        Some(WHITE),
+        Some(Light(90.0, 0.0, 120.0)),
+    ]
+    .get(*flag as usize)
+    .copied()
+    .flatten();
+}
+
 /// What our own plugin for Euro and American Truck Simulator sends.
 pub fn truck(m: &mut Mood, b: &[u8]) {
     let (Some(b"ILTRUCK1"), Some(flags), Some(speed), Some(limit)) = (b.get(..8), b.get(8), f32_at(b, 12), f32_at(b, 16)) else { return };
@@ -583,6 +617,27 @@ mod tests {
                 f1(&mut Mood::default(), &b[..n]);
             }
         }
+
+        let mut m = Mood::default();
+        let mut b = vec![0u8; 264];
+        for (at, v) in [(37, 400.0f32), (63, 800.0), (64, 100.0)] {
+            b[at * 4..at * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        dirt(&mut m, &b[..64]);
+        assert!(!m.is_on(), "it has to send all of it");
+        dirt(&mut m, &b);
+        assert!(m.is_on() && look(&m, 0.5, 0.9, 0.0).1 > 150 && look(&m, 0.5, 0.05, 0.0).0 < 30);
+
+        let mut m = Mood::default();
+        let news = |rpm: f32, max: f32, on: u8, flag: u8| [&b"ILRACE1\0"[..], &rpm.to_le_bytes(), &max.to_le_bytes(), &[on, flag, 0, 0]].concat();
+        race(&mut m, &news(7000.0, 8000.0, 1, 0));
+        assert!(m.is_on() && look(&m, 0.5, 0.05, 0.0).0 < 30);
+        race(&mut m, &news(7900.0, 8000.0, 1, 2));
+        assert_eq!(look(&m, 0.5, 0.5, 0.0), Rgb(0, 60, 255));
+        race(&mut m, &news(7900.0, 0.0, 1, 77));
+        assert!(look(&m, 0.5, 0.05, 0.0).0 > 200);
+        race(&mut m, &news(0.0, 0.0, 0, 0));
+        assert!(!m.is_on());
 
         let mut m = Mood::default();
         let mut b = vec![0u8; 96];

@@ -4,6 +4,7 @@
 
 use crate::effect::Light;
 use crate::media::Picture;
+use crate::sense::Sense;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -60,6 +61,8 @@ pub struct Kit {
     /// Effects that were prepared through the web interface to be shown later.
     prepared: Vec<(u64, String, Place, Option<Picture>)>,
     count: u64,
+    /// Games made for SteelSeries
+    pub sense: Sense,
 }
 
 impl Kit {
@@ -113,14 +116,21 @@ impl Kit {
 
     /// Whether there is something to show.
     pub fn is_on(&self) -> bool {
-        self.playing().is_some()
+        self.playing().is_some() || self.sense.pictures().is_some()
     }
 
     /// The picture that suits a device best.
     pub fn picture(&self, place: Place) -> Picture {
         let dark = || Picture::black(1, 1);
-        let Some(game) = self.playing() else { return dark() };
-        let get = |p: Place| game.pictures.get(&p);
+        let sensed;
+        let pictures = match self.playing() {
+            Some(game) => &game.pictures,
+            None => {
+                sensed = self.sense.pictures().unwrap_or_default();
+                &sensed
+            }
+        };
+        let get = |p: Place| pictures.get(&p);
         if let Some(p) = get(place).filter(|_| place != Place::Room) {
             return p.clone();
         }

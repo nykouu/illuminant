@@ -1,0 +1,20 @@
+EXPORTS
+    LFX_ActionColor
+    LFX_ActionColorEx
+    LFX_GetDeviceDescription
+    LFX_GetLightColor
+    LFX_GetLightDescription
+    LFX_GetLightLocation
+    LFX_GetNumDevices
+    LFX_GetNumLights
+    LFX_GetVersion
+    LFX_Initialize
+    LFX_Light
+    LFX_Release
+    LFX_Reset
+    LFX_SetLightActionColor
+    LFX_SetLightActionColorEx
+    LFX_SetLightColor
+    LFX_SetTiming
+    LFX_Update
+    LFX_UpdateDefault
