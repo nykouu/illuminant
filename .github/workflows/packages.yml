@@ -77,7 +77,7 @@ jobs:
   deb:
     runs-on: ubuntu-latest
     # The oldest system it is for, so that it runs on the newer ones too.
-    container: public.ecr.aws/docker/library/ubuntu:24.04
+    container: docker.io/library/ubuntu:24.04
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v7
@@ -197,7 +197,7 @@ jobs:
   appimage-old-system:
     needs: appimage
     runs-on: ubuntu-latest
-    container: public.ecr.aws/docker/library/ubuntu:22.04
+    container: docker.io/library/ubuntu:22.04
     steps:
       - uses: actions/download-artifact@v8
         with: { name: appimage, path: dist }
@@ -220,9 +220,9 @@ jobs:
       matrix:
         include:
           - { artifact: arch, image: 'ghcr.io/archlinux/archlinux:latest' }
-          - { artifact: deb, image: 'public.ecr.aws/docker/library/ubuntu:24.04' }
-          - { artifact: deb, image: 'public.ecr.aws/docker/library/debian:trixie' }
-          - { artifact: deb, image: 'public.ecr.aws/docker/library/ubuntu:rolling' }
+          - { artifact: deb, image: 'docker.io/library/ubuntu:24.04' }
+          - { artifact: deb, image: 'docker.io/library/debian:trixie' }
+          - { artifact: deb, image: 'docker.io/library/ubuntu:rolling' }
           - { artifact: fedora, image: 'registry.fedoraproject.org/fedora:43' }
           - { artifact: fedora, image: 'registry.fedoraproject.org/fedora:latest' }
           - { artifact: opensuse, image: 'registry.opensuse.org/opensuse/tumbleweed:latest' }

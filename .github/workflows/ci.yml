@@ -12,7 +12,7 @@ jobs:
   test:
     # Ubuntu 24.04: the oldest supported base (GTK 4.14, libadwaita 1.5).
     runs-on: ubuntu-latest
-    container: public.ecr.aws/docker/library/ubuntu:24.04
+    container: docker.io/library/ubuntu:24.04
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v7
