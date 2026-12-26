@@ -10,6 +10,8 @@ use crate::screen::Screen;
 use gtk::{gio, glib};
 use illuminant_client::{Device, Rgb};
 use illuminant_engine::effect::{Effect, Look, Point};
+use illuminant_engine::game;
+use illuminant_engine::kit::Place;
 use illuminant_engine::layout::{self, Piece, Placement, Shape};
 use illuminant_engine::media::Source;
 use illuminant_engine::player::{self, Clock, Flash, Part, Show, Stage};
@@ -467,6 +469,18 @@ impl State {
     pub fn check_match(self: &Rc<Self>) {
         let on = self.games.is_on();
         if self.in_match.replace(on) != on {
+            if on {
+                let me = Rc::downgrade(self);
+                glib::timeout_add_local(Duration::from_millis(300), move || {
+                    let Some(me) = me.upgrade() else { return glib::ControlFlow::Break };
+                    me.check_match();
+                    if me.in_match.get() {
+                        glib::ControlFlow::Continue
+                    } else {
+                        glib::ControlFlow::Break
+                    }
+                });
+            }
             self.sync_light();
             self.sync_parts();
             self.tell(Change::Light);
@@ -815,9 +829,9 @@ impl State {
         let source = match self.in_match.get() {
             _ if testing => Look { palette: [Rgb::WHITE; 3], ..Look::new(Effect::Scan) }.into(),
             true => {
-                let ys: Vec<f32> = self.items.borrow().iter().filter(|i| i.lit()).flat_map(|i| i.points()).map(|p| p.y).collect();
-                let span = (ys.iter().copied().fold(1.0, f32::min), ys.iter().copied().fold(0.0, f32::max));
-                Source::Game(self.games.arena.clone(), span)
+                let items = self.items.borrow();
+                let span = game::span(items.iter().filter(|i| i.lit()).flat_map(|i| i.points()));
+                Source::Game(self.games.arena.clone(), span, Place::Room)
             }
             false => self.source("", &s.effect, &s.tuning()),
         };
@@ -880,7 +894,16 @@ impl State {
                         level: if d.on { (d.level / 100.0) as f32 } else { 0.0 },
                         flash: old.get(&i.device.id).and_then(|p| p.flash.clone()),
                         own: if everywhere {
-                            vec![]
+                            // Games made for lights have a picture for each kind of device.
+                            let place = Place::of(i.device.kind);
+                            let whole = |n: usize| player::Own {
+                                leds: (0..n).collect(),
+                                source: Source::Game(self.games.arena.clone(), game::span(i.points()), place),
+                                clock: Clock::new(1.0),
+                                level: 1.0,
+                            };
+                            let special = self.in_match.get() && !self.test_line.get() && place != Place::Room;
+                            special.then(|| whole(i.points().len())).into_iter().collect()
                         } else {
                             self.own_parts(i, &s.own, |key, o| (self.source(key, &o.effect, &o.tuning), self.clock(key, &o.tuning)))
                         },

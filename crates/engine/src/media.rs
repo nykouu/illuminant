@@ -1,7 +1,8 @@
 //! Moving pictures as a light source: stored films and live images.
 
 use crate::effect::{Look, Point};
-use crate::game::{Arena, Scenery};
+use crate::game::{Arena, Scenery, Span};
+use crate::kit::Place;
 use crate::music::{Heard, Sound, Tune};
 use illuminant_client::Rgb;
 use std::io::Read;
@@ -22,6 +23,11 @@ pub struct Picture {
 impl Picture {
     pub fn black(w: usize, h: usize) -> Picture {
         Picture { w, h, rgb: vec![0; w * h * 3] }
+    }
+
+    /// The colour at a point, with the picture stretched over the lights.
+    pub fn at(&self, p: Point) -> Rgb {
+        to_rgb(sample(self.w, self.h, &self.rgb, p))
     }
 
     /// Stronger colours. LEDs mix paler than a screen.
@@ -174,8 +180,8 @@ pub enum Source {
     Live(Arc<Live>),
     /// Without anything heard, it plays along to made-up music.
     Music(Tune, Option<Arc<Heard>>),
-    /// With the heights of the highest and the lowest light.
-    Game(Arc<Arena>, (f32, f32)),
+    /// With where the lights are, and what kind of device they belong to.
+    Game(Arc<Arena>, Span, Place),
 }
 
 impl Source {
@@ -191,7 +197,7 @@ impl Source {
             Source::Live(live) => Moment::Live(live.get()),
             Source::Music(tune, Some(heard)) => Moment::Music(tune, t, heard.get()),
             Source::Music(tune, None) => Moment::Music(tune, t, Arc::new(Sound::demo(t))),
-            Source::Game(arena, span) => Moment::Game(Scenery::new(arena, *span, t)),
+            Source::Game(arena, span, place) => Moment::Game(Scenery::new(arena, *span, *place, t)),
         }
     }
 }
@@ -221,7 +227,7 @@ impl Moment<'_> {
             }
             Moment::Music(tune, t, sound) => tune.at(p, *t, sound),
             Moment::Game(scenery) => scenery.at(p),
-            Moment::Live(pic) => to_rgb(sample(pic.w, pic.h, &pic.rgb, p)),
+            Moment::Live(pic) => pic.at(p),
         }
     }
 }

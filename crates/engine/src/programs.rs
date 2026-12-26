@@ -139,13 +139,38 @@ fn steam_folders(home: &Path) -> Vec<PathBuf> {
     folders
 }
 
-/// The folder of an installed Steam game.
-pub fn steam_folder(home: &Path, app: u32) -> Option<PathBuf> {
-    steam_folders(home).into_iter().find_map(|f| {
-        let text = fs::read_to_string(f.join(format!("appmanifest_{app}.acf"))).ok()?;
-        let name = values(&text, "installdir").next().filter(|n| !n.contains('/'))?;
-        Some(f.join("common").join(name)).filter(|d| d.is_dir())
-    })
+/// Installed Steam games: name, folder, and where Proton would keep its Windows.
+pub fn steam_installed(home: &Path) -> Vec<(String, PathBuf, PathBuf)> {
+    let mut all = vec![];
+    for folder in steam_folders(home) {
+        for file in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_prefix("appmanifest_").and_then(|n| n.strip_suffix(".acf")) else { continue };
+            let text = fs::read_to_string(file.path()).unwrap_or_default();
+            let get = |key| values(&text, key).next();
+            let (Some(title), Some(dir)) = (get("name").filter(|t| !is_tool(t)), get("installdir").filter(|n| !n.contains('/'))) else { continue };
+            all.push((title, folder.join("common").join(dir), folder.join("compatdata").join(id).join("pfx")));
+        }
+    }
+    all
+}
+
+/// The name that whoever uses Steam here goes by.
+pub fn steam_name(home: &Path) -> Option<String> {
+    let folders = steam_folders(home).into_iter().filter_map(|f| fs::read_to_string(f.parent()?.join("config/loginusers.vdf")).ok());
+    folders
+        .flat_map(|text| text.split('}').map(String::from).collect::<Vec<_>>())
+        .filter_map(|user| {
+            let recent = values(&user, "MostRecent").next().as_deref() == Some("1");
+            Some((recent, values(&user, "PersonaName").next()?))
+        })
+        .max_by_key(|u| u.0)
+        .map(|u| u.1)
+}
+
+/// Comes along with games, but isn't one.
+fn is_tool(title: &str) -> bool {
+    ["Proton ", "Steam Linux Runtime", "Steamworks Common"].iter().any(|t| title.starts_with(t))
 }
 
 /// Installed Steam games by name.
@@ -161,8 +186,7 @@ pub fn steam_games(home: &Path) -> Vec<(String, u32)> {
         let (Some(id), Some(title)) = (values(&text, "appid").next().and_then(|i| i.parse().ok()), values(&text, "name").next()) else {
             continue;
         };
-        let tool = ["Proton ", "Steam Linux Runtime", "Steamworks Common"].iter().any(|t| title.starts_with(t));
-        if !tool {
+        if !is_tool(&title) {
             games.insert(id, title);
         }
     }
@@ -265,6 +289,15 @@ mod tests {
         game(&apps, 440, "Team Fortress 2");
         game(&apps, 1493710, "Proton Experimental");
         game(&other.join("steamapps"), 1145360, "Hades");
+        fs::create_dir_all(home.join(".local/share/Steam/config")).unwrap();
+        let users = "\"users\"\n{\n\t\"1\"\n\t{\n\t\t\"PersonaName\"\t\t\"old\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t}\n\t\"2\"\n\t{\n\t\t\"PersonaName\"\t\t\"nyk\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}";
+        fs::write(home.join(".local/share/Steam/config/loginusers.vdf"), users).unwrap();
+        assert_eq!(steam_name(&home).as_deref(), Some("nyk"));
+        let manifest = "\"name\"\t\t\"Portal\"\n\"installdir\"\t\t\"Portal\"\n";
+        fs::write(other.join("steamapps/appmanifest_400.acf"), manifest).unwrap();
+        let apps2 = other.join("steamapps");
+        assert_eq!(steam_installed(&home), [("Portal".to_string(), apps2.join("common/Portal"), apps2.join("compatdata/400/pfx"))]);
+        fs::remove_file(other.join("steamapps/appmanifest_400.acf")).unwrap();
         assert_eq!(steam_games(&home), [("Hades".to_string(), 1145360), ("Team Fortress 2".to_string(), 440)]);
     }
 }

@@ -3,6 +3,7 @@ mod custom;
 mod desk;
 mod devices_page;
 mod effects_page;
+mod feeds;
 mod games;
 mod home;
 mod host;

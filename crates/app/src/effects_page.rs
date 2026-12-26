@@ -298,7 +298,7 @@ fn content(state: &Rc<State>, toasts: &adw::ToastOverlay) -> gtk::Box {
         let on = st.items().iter().filter(|i| i.lit() && s.device(&i.key).on).count();
         note.set_label(&match (s.lights, on) {
             (false, _) => "Lights are off".to_string(),
-            _ if st.in_match() => "Your match has the lights".to_string(),
+            _ if st.in_match() => "Your game has the lights".to_string(),
             _ if target.is_some() => format!("On {}", target.and_then(|t| Some(st.unit(&t)?.1.title)).unwrap_or_default()),
             (_, 1) => "Playing on 1 device".to_string(),
             (_, n) => format!("Playing on {n} devices"),

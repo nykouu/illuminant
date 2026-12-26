@@ -1,8 +1,11 @@
 //! Lights that show what happens in a game. Counter-Strike 2 and Dota 2 send
 //! it themselves, as JSON, to programs on the same computer that ask for it
-//! ("Game State Integration").
+//! ("Game State Integration"). The others are in `mood` and `kit`.
 
 use crate::effect::{Light, Point};
+use crate::kit::{Kit, Place};
+use crate::media::Picture;
+use crate::mood::Mood;
 use illuminant_client::Rgb;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,31 +17,65 @@ use std::time::{Duration, Instant};
 pub enum Game {
     Cs2,
     Dota2,
+    Tf2,
+    RocketLeague,
+    Minecraft,
+    Forza,
+    F1,
+    Beamng,
+    Trucks,
+    Elite,
+    WarThunder,
+    Osu,
 }
 
 impl Game {
-    pub const ALL: [Game; 2] = [Game::Cs2, Game::Dota2];
+    pub const ALL: [Game; 12] = [
+        Game::Cs2,
+        Game::Dota2,
+        Game::Tf2,
+        Game::RocketLeague,
+        Game::Minecraft,
+        Game::Forza,
+        Game::F1,
+        Game::Beamng,
+        Game::Trucks,
+        Game::Elite,
+        Game::WarThunder,
+        Game::Osu,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Game::Cs2 => "Counter-Strike 2",
             Game::Dota2 => "Dota 2",
+            Game::Tf2 => "Team Fortress 2",
+            Game::RocketLeague => "Rocket League",
+            Game::Minecraft => "Minecraft",
+            Game::Forza => "Forza",
+            Game::F1 => "F1",
+            Game::Beamng => "BeamNG.drive",
+            Game::Trucks => "Euro and American Truck Simulator",
+            Game::Elite => "Elite Dangerous",
+            Game::WarThunder => "War Thunder",
+            Game::Osu => "osu!",
         }
     }
 
-    /// Its number on Steam.
-    pub fn app(self) -> u32 {
+    /// Whether an installed game with this name is meant.
+    pub fn is_called(self, title: &str) -> bool {
         match self {
-            Game::Cs2 => 730,
-            Game::Dota2 => 570,
+            Game::F1 => title.starts_with("F1® 2") || title.starts_with("F1 2"),
+            Game::Trucks => title.starts_with("Euro Truck Simulator 2") || title.starts_with("American Truck Simulator"),
+            _ => title.replace(['®', '™'], "").starts_with(self.name()),
         }
     }
 
-    /// Where its settings for this go, inside its own folder.
+    /// Where Valve's games keep settings for this, inside their own folder.
     pub fn folder(self) -> &'static str {
         match self {
-            Game::Cs2 => "game/csgo/cfg",
             Game::Dota2 => "game/dota/cfg/gamestate_integration",
+            _ => "game/csgo/cfg",
         }
     }
 
@@ -48,7 +85,7 @@ impl Game {
     pub fn config(self, port: u16, token: &str) -> String {
         let data: &[&str] = match self {
             Game::Cs2 => &["provider", "map", "round", "player_id", "player_state", "player_match_stats"],
-            Game::Dota2 => &["provider", "map", "player", "hero"],
+            _ => &["provider", "map", "player", "hero"],
         };
         let data: String = data.iter().map(|d| format!("        \"{d}\" \"1\"\n")).collect();
         format!(
@@ -97,7 +134,7 @@ impl Match {
         }
         let now = Instant::now();
         self.heard = Some(now);
-        self.dota = json["provider"]["appid"].as_u64() == Some(Game::Dota2.app() as u64);
+        self.dota = json["provider"]["appid"].as_u64() == Some(570);
         if self.dota {
             self.read_dota(json, now)
         } else {
@@ -226,38 +263,108 @@ impl Match {
     }
 }
 
-/// The current match, shared between whoever hears about it and the lights.
+/// Everything that games say at the moment.
+#[derive(Clone, Debug, Default)]
+pub struct Now {
+    valve: Match,
+    moods: Vec<(Game, Mood)>,
+    kit: Kit,
+}
+
+/// Shared between whoever hears about games and the lights.
 #[derive(Debug, Default)]
-pub struct Arena(RwLock<Arc<Match>>);
+pub struct Arena(RwLock<Arc<Now>>);
 
 impl Arena {
-    pub fn get(&self) -> Arc<Match> {
+    pub fn get(&self) -> Arc<Now> {
         self.0.read().unwrap().clone()
     }
 
-    /// Takes in a report. False if it doesn't have the secret.
+    fn change<T>(&self, f: impl FnOnce(&mut Now) -> T) -> T {
+        f(Arc::make_mut(&mut self.0.write().unwrap()))
+    }
+
+    /// Takes in a report of one of Valve's games. False if it doesn't have the
+    /// secret.
     pub fn report(&self, json: &Value, token: &str) -> bool {
-        Arc::make_mut(&mut self.0.write().unwrap()).report(json, token)
+        self.change(|n| n.valve.report(json, token))
+    }
+
+    /// Takes in what another game said.
+    pub fn tell<T>(&self, game: Game, f: impl FnOnce(&mut Mood) -> T) -> T {
+        self.change(|n| {
+            let i = n.moods.iter().position(|m| m.0 == game).unwrap_or_else(|| {
+                n.moods.push((game, Mood::default()));
+                n.moods.len() - 1
+            });
+            f(&mut n.moods[i].1)
+        })
+    }
+
+    pub fn kit<T>(&self, f: impl FnOnce(&mut Kit) -> T) -> T {
+        self.change(|n| f(&mut n.kit))
     }
 }
 
-/// One moment of a match.
+impl Now {
+    /// Whether there is something to show.
+    pub fn is_on(&self) -> bool {
+        self.valve.is_on() || self.moods.iter().any(|m| m.1.is_on()) || self.kit.is_on()
+    }
+
+    pub fn is_on_for(&self, game: Game) -> bool {
+        self.moods.iter().any(|m| m.0 == game && m.1.is_on())
+    }
+}
+
+/// Where the lights begin and end: left, top, right and bottom.
+pub type Span = [f32; 4];
+
+pub fn span(points: impl IntoIterator<Item = Point>) -> Span {
+    points.into_iter().fold([1.0, 1.0, 0.0, 0.0], |s, p| [s[0].min(p.x), s[1].min(p.y), s[2].max(p.x), s[3].max(p.y)])
+}
+
+enum Shown {
+    Valve,
+    Mood(usize),
+    Kit(Picture),
+}
+
+/// One moment of a game.
 pub struct Scenery {
-    game: Arc<Match>,
-    span: (f32, f32),
-    now: Instant,
+    now: Arc<Now>,
+    shown: Shown,
+    span: Span,
+    time: Instant,
     t: f32,
 }
 
 impl Scenery {
-    pub fn new(arena: &Arena, span: (f32, f32), t: f32) -> Scenery {
-        Scenery { game: arena.get(), span, now: Instant::now(), t }
+    pub fn new(arena: &Arena, span: Span, place: Place, t: f32) -> Scenery {
+        let now = arena.get();
+        let shown = match now.moods.iter().position(|m| m.1.is_on()) {
+            _ if now.valve.is_on() => Shown::Valve,
+            Some(i) => Shown::Mood(i),
+            // The app notices a moment later that a game is gone. Until then
+            // nothing should go dark.
+            None => match now.moods.iter().position(|m| m.1.is_fading()) {
+                Some(i) if !now.kit.is_on() => Shown::Mood(i),
+                _ => Shown::Kit(now.kit.picture(place)),
+            },
+        };
+        Scenery { now, shown, span, time: Instant::now(), t }
     }
+
     pub fn at(&self, p: Point) -> Rgb {
         // Bars go from the lowest light to the highest.
-        let (top, bottom) = self.span;
-        let y = if bottom - top > 0.02 { (p.y - top) / (bottom - top) } else { 0.5 };
-        self.game.at(Point { x: p.x, y }, self.now, self.t)
+        let [left, top, right, bottom] = self.span;
+        let part = |v: f32, from: f32, to: f32| if to - from > 0.02 { (v - from) / (to - from) } else { 0.5 };
+        let p = Point { x: part(p.x, left, right), y: part(p.y, top, bottom) };
+        match &self.shown {
+            Shown::Valve => self.now.valve.at(p, self.time, self.t),
+            Shown::Mood(i) => self.now.moods[*i].1.at(p, self.time, self.t),
+            Shown::Kit(picture) => picture.at(p),
+        }
     }
 }
 
@@ -329,6 +436,30 @@ mod tests {
         assert_eq!(look(&m, HIGH, 1.0), Rgb(60, 230, 60));
         let mana = |y| look(&m, Point { x: 0.8, y }, 1.0).2;
         assert!(mana(0.9) == 255 && mana(0.1) < 30);
+    }
+
+    #[test]
+    fn one_game_at_a_time() {
+        let arena = Arena::default();
+        let color = |place| Scenery::new(&arena, [0.0, 0.0, 1.0, 1.0], place, 0.0).at(HIGH);
+        assert!(!arena.get().is_on() && color(Place::Room) == Rgb(0, 0, 0));
+        arena.kit(|k| k.packet(b"ILUMKIT1\x01\0\0\0\x01\x01\x01\0\x09\x08\xff"));
+        assert_eq!((arena.get().is_on(), color(Place::Mouse)), (true, Rgb(9, 8, 255)));
+        arena.tell(Game::Minecraft, |m| crate::mood::minecraft(m, &json!({"alive": true, "percentage": 1.0})));
+        assert!(arena.get().is_on_for(Game::Minecraft) && color(Place::Mouse) == Rgb(255, 25, 15));
+        arena.report(&cs2(100, 0), "secret");
+        assert_eq!(color(Place::Room).2, 255);
+        assert_eq!(span([HIGH, LOW]), [0.3, 0.1, 0.3, 0.95]);
+    }
+
+    #[test]
+    fn knows_installed_games() {
+        let who = |t: &str| Game::ALL.iter().copied().find(|g| g.is_called(t));
+        assert_eq!(who("F1® 25"), Some(Game::F1));
+        assert_eq!(who("Forza Horizon 5"), Some(Game::Forza));
+        assert_eq!(who("Rocket League®"), Some(Game::RocketLeague));
+        assert_eq!(who("Euro Truck Simulator 2"), Some(Game::Trucks));
+        assert_eq!(who("Hades"), None);
     }
 
     #[test]

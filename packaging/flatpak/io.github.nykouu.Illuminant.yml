@@ -34,6 +34,13 @@ finish-args:
   - --filesystem=~/.local/share/Steam:ro
   - --filesystem=~/.steam:ro
   - --filesystem=~/.var/app/com.valvesoftware.Steam/.local/share/Steam:ro
+  # Games from Heroic, and Steam libraries on other drives
+  - --filesystem=~/.config/heroic:ro
+  - --filesystem=~/.var/app/com.heroicgameslauncher.hgl:ro
+  - --filesystem=~/Games:ro
+  - --filesystem=/mnt:ro
+  - --filesystem=/media:ro
+  - --filesystem=/run/media:ro
   # Accent colour on desktops that don't tell it the standard way
   - --filesystem=~/.config/kdeglobals:ro
   - --filesystem=~/.config/gtk-4.0:ro

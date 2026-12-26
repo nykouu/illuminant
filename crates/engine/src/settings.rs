@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::{fs, io};
@@ -199,11 +200,23 @@ impl Default for HomeSettings {
     }
 }
 
+/// A Windows, kept by Wine or Proton for a game, with our files in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KitGame {
+    pub name: String,
+    pub prefix: PathBuf,
+}
+
 /// Which games may change the lights.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSettings {
     pub on: Vec<Game>,
+    /// Games made for Razer or Logitech lighting that got a stand-in.
+    pub kits: Vec<KitGame>,
+    /// Answer games that look for Razer's web interface.
+    pub web: bool,
     /// Known to the games, so that nothing else can pretend to be one.
     pub token: String,
 }

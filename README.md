@@ -104,15 +104,46 @@ portal). Where nothing answers, it looks at GNOME's setting, KDE's `kdeglobals`,
 
 ## Games
 
-Under Scenes. While you are in a match, all lights show it: your health in your
-team's color, turning red when it gets low, hits, kills, flashbangs, fire and
-the bomb in Counter-Strike 2, and health, mana, hits and kills in Dota 2.
-Switching a game on puts a small file into its settings folder, which makes it
-report to Illuminant on your computer (Valve's Game State Integration). Nothing
-reads or changes the game itself.
+Under Scenes, Games. While you play, all lights show what happens to you, and
+then go back to what they did before. Everything stays on your computer.
 
-- Counter-Strike 2: restart it afterwards
-- Dota 2: also add `-gamestateintegration` to its launch options on Steam
+| Game | The lights show | To do in the game |
+| --- | --- | --- |
+| Counter-Strike 2 | Health, hits, kills, flashbangs, fire, the bomb | Restart it |
+| Dota 2 | Health, mana, hits, kills | Launch option `-gamestateintegration` |
+| Team Fortress 2 | Kills, critical hits, deaths | Launch option `-condebug` |
+| Rocket League | Goals, demolitions, last seconds, who is ahead | Restart it |
+| Minecraft | Health, damage | Install the mod [HP Output](https://modrinth.com/mod/mc_mod-hp-output) |
+| Forza Horizon and Motorsport | Revs, when to change gears | Data Out to `127.0.0.1`, port `27655` |
+| F1 23 to 25 | Revs, when to change gears, flags | UDP Telemetry on, port `20777` |
+| BeamNG.drive | Revs, indicators | OutGauge to `127.0.0.1`, port `4444` |
+| Euro and American Truck Simulator | Brake lights, indicators, driving too fast | Accept the SDK message |
+| Elite Dangerous | Shields, danger, heat, jumps, docking | |
+| War Thunder | Throttle, tight turns, the tank's crew | |
+| osu! | Health, combos, misses | Run [tosu](https://github.com/tosuapp/tosu) alongside |
+
+Counter-Strike 2, Dota 2 and Rocket League get a small settings file, and the
+truck simulators a plugin (`kits/truck.c`), when you switch them on. The rest
+only needs listening. Rocket League tells others how much boost you have only
+while you are watching, so that isn't shown.
+
+### Razer Chroma and Logitech
+
+Many Windows games come with lighting for these brands. "Look for Games" goes
+through your games from Steam and Heroic and lists the ones that do. Switching
+one on puts a stand-in for the brand's library into the Windows that Proton
+keeps for that game; switching it off takes it away again. Keyboard effects are
+spread over your other lights.
+
+- Only use it for games you play alone. Games that come with protection against
+  cheating are left out, but Illuminant can't know about all of them.
+- Newer Chroma games only accept a library signed by Razer, so they don't work.
+- "Chroma Without Files" is for games that reach Razer's software through its
+  local web interface.
+- Corsair iCUE isn't supported: its games mostly send names of events, not colors.
+
+The stand-ins are in `kits`, written from the public interfaces, and built by
+`kits/build.sh`. CI checks that the files in `kits/bin` match their source.
 
 ## Home Assistant
 

@@ -2,8 +2,11 @@
 
 pub mod effect;
 pub mod game;
+pub mod installed;
+pub mod kit;
 pub mod layout;
 pub mod media;
+pub mod mood;
 pub mod music;
 pub mod player;
 pub mod profiles;

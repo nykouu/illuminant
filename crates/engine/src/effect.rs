@@ -299,7 +299,7 @@ impl Look {
 }
 
 /// Colour with fractions, so that dim lights keep their hue while mixing.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Light(pub f32, pub f32, pub f32);
 
 impl Light {

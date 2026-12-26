@@ -7,5 +7,6 @@ license.workspace = true
 
 [dependencies]
 illuminant-client = { path = "../client" }
+memchr = "2.7"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

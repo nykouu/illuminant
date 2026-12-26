@@ -123,22 +123,88 @@ pub fn undo_access() -> Option<String> {
 
 /// Writes a file on the system, or takes it away. The folder above it has to
 /// be there already.
-pub fn set_file(path: &Path, text: Option<&str>) -> Result<(), String> {
+pub fn set_file(path: &Path, content: Option<&[u8]>) -> Result<(), String> {
     use std::io::Write;
     let mut c = command("sh");
-    match text {
-        Some(_) => c.args(["-c", "d=$(dirname \"$1\"); [ -d \"$(dirname \"$d\")\" ] && mkdir -p \"$d\" && cat > \"$1\"", "sh"]),
+    // Next to it first, so that it's never there by half.
+    let write = "d=$(dirname \"$1\"); [ -d \"$(dirname \"$d\")\" ] && mkdir -p \"$d\" && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\"";
+    match content {
+        Some(_) => c.args(["-c", write, "sh"]),
         None => c.args(["-c", "rm -f \"$1\"", "sh"]),
     };
     c.arg(path).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| e.to_string())?;
-    let sent = child.stdin.take().map(|mut i| i.write_all(text.unwrap_or("").as_bytes()));
+    let sent = child.stdin.take().map(|mut i| i.write_all(content.unwrap_or_default()));
     let done = child.wait_with_output().map_err(|e| e.to_string())?;
-    let written = text.is_none() || matches!(sent, Some(Ok(())));
+    let written = content.is_none() || matches!(sent, Some(Ok(())));
     if done.status.success() && written {
         return Ok(());
     }
     Err(String::from_utf8_lossy(&done.stderr).lines().last().unwrap_or("its folder is missing").to_string())
+}
+
+fn read_file(path: &Path) -> Option<Vec<u8>> {
+    let mut c = command("cat");
+    c.arg(path);
+    quiet(c).map(|o| o.stdout)
+}
+
+fn is_folder(path: &Path) -> bool {
+    let mut c = command("test");
+    c.arg("-d").arg(path);
+    quiet(c).is_some()
+}
+
+/// Puts the stand-ins for Razer's and Logitech's libraries into the Windows of
+/// a game, or takes them away.
+pub fn set_kits(prefix: &Path, on: bool) -> Result<(), String> {
+    const RAZER: [&[u8]; 2] = [include_bytes!("../../../kits/bin/chroma64.dll"), include_bytes!("../../../kits/bin/chroma32.dll")];
+    const LOGITECH: [&[u8]; 2] = [include_bytes!("../../../kits/bin/logitech64.dll"), include_bytes!("../../../kits/bin/logitech32.dll")];
+    let windows = prefix.join("drive_c/windows");
+    let (main, small) = (windows.join("system32"), windows.join("syswow64"));
+    if !is_folder(&main) {
+        return if on { Err("start the game once first".into()) } else { Ok(()) };
+    }
+    // Wine writes its registry back when it closes, over whatever is there.
+    let mut busy = command("sh");
+    busy.args(["-c", "ps -U \"$(id -u)\" -o comm= | grep -q '^wineserver'"]);
+    if quiet(busy).is_some() {
+        return Err("close all Windows games and their launchers first".into());
+    }
+    let both = is_folder(&small);
+    let files = if both {
+        vec![
+            (main.join("RzChromaSDK64.dll"), RAZER[0]),
+            (small.join("RzChromaSDK.dll"), RAZER[1]),
+            (main.join("LogitechLed.dll"), LOGITECH[0]),
+            (small.join("LogitechLed.dll"), LOGITECH[1]),
+        ]
+    } else {
+        vec![(main.join("RzChromaSDK.dll"), RAZER[1]), (main.join("LogitechLed.dll"), LOGITECH[1])]
+    };
+    let mark = b"Illuminant stand-in";
+    let ours = |b: &[u8]| b.windows(mark.len()).any(|w| w == mark);
+    let taken = "software from Razer or Logitech is installed there";
+    let mut change = vec![];
+    for (path, file) in files {
+        match read_file(&path) {
+            Some(old) if !ours(&old) && on => return Err(taken.into()),
+            Some(old) if ours(&old) && !on => change.push((path, None)),
+            Some(old) if on && old != file => change.push((path, Some(file))),
+            None if on => change.push((path, Some(file))),
+            _ => (),
+        }
+    }
+    let registry = prefix.join("system.reg");
+    let old = read_file(&registry).and_then(|b| String::from_utf8(b).ok()).ok_or("its registry can’t be read")?;
+    let new = illuminant_engine::installed::registry(&old, on, on, both).ok_or(taken)?;
+    if new != old {
+        set_file(&registry, Some(new.as_bytes()))?;
+    }
+    for (path, file) in change {
+        set_file(&path, file)?;
+    }
+    Ok(())
 }
 
 /// Menu entries of the system, which a Flatpak has to read by itself.
@@ -217,4 +283,36 @@ fn copy(from: &PathBuf, to: &PathBuf) -> std::io::Result<()> {
         std::fs::copy(f.path(), to.join(f.file_name()))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sets_and_removes_kits() {
+        let prefix = std::env::temp_dir().join(format!("illuminant-kits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        assert!(set_kits(&prefix, true).is_err() && set_kits(&prefix, false).is_ok());
+        let windows = prefix.join("drive_c/windows");
+        let count = || ["system32", "syswow64"].iter().map(|d| std::fs::read_dir(windows.join(d)).unwrap().count()).sum::<usize>();
+        for d in ["system32", "syswow64"] {
+            std::fs::create_dir_all(windows.join(d)).unwrap();
+        }
+        let old = "WINE REGISTRY Version 2\n\n#arch=win64\n\n[Software\\\\A] 1\n@=\"x\"\n";
+        std::fs::write(prefix.join("system.reg"), old).unwrap();
+        // (Somebody may be running Wine while this is tested.)
+        if set_kits(&prefix, true).is_ok() {
+            assert_eq!(count(), 4);
+            set_kits(&prefix, true).unwrap();
+            set_kits(&prefix, false).unwrap();
+            assert_eq!(count(), 0);
+            assert_eq!(std::fs::read_to_string(prefix.join("system.reg")).unwrap().trim_end(), old.trim_end());
+            // Razer's own file stays, and nothing else changes.
+            std::fs::write(windows.join("system32/RzChromaSDK64.dll"), "Razer").unwrap();
+            assert!(set_kits(&prefix, true).is_err() && set_kits(&prefix, false).is_ok());
+            assert_eq!(count(), 1);
+        }
+        std::fs::remove_dir_all(&prefix).unwrap();
+    }
 }

@@ -31,6 +31,11 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 packaging/flatpak/cargo-sources.py
           git diff --exit-code packaging/flatpak/cargo-sources.json
+      - name: The files for games match their source
+        run: |
+          apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32
+          kits/build.sh /tmp/kits
+          diff -r kits/bin /tmp/kits
       - name: Validate desktop entry and AppStream data
         run: |
           desktop-file-validate data/io.github.nykouu.Illuminant.desktop
