@@ -4,6 +4,7 @@ mod desk;
 mod devices_page;
 mod effects_page;
 mod feeds;
+mod gamemode;
 mod games;
 mod home;
 mod host;

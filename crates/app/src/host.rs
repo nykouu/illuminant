@@ -144,6 +144,22 @@ pub fn set_file(path: &Path, content: Option<&[u8]>) -> Result<(), String> {
     Err(String::from_utf8_lossy(&done.stderr).lines().last().unwrap_or("its folder is missing").to_string())
 }
 
+/// The program to start later. An AppImage runs from a folder that is gone
+/// after it quits.
+pub fn own_program() -> std::io::Result<PathBuf> {
+    match std::env::var_os("APPIMAGE") {
+        Some(file) => Ok(PathBuf::from(file)),
+        None => std::env::current_exe(),
+    }
+}
+
+/// Runs a command on the system. False if it fails.
+pub fn succeeds(program: &str, args: &[&std::ffi::OsStr]) -> bool {
+    let mut c = command(program);
+    c.args(args);
+    quiet(c).is_some()
+}
+
 fn read_file(path: &Path) -> Option<Vec<u8>> {
     let mut c = command("cat");
     c.arg(path);

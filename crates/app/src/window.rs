@@ -1,3 +1,4 @@
+use crate::gamemode;
 use crate::host::{self, Access};
 use crate::state::{openrgb_installed, openrgb_running, Change, State};
 use crate::{custom, devices_page, effects_page, layout_page, network_page, scenes_page, tray, APP_ID};
@@ -326,11 +327,7 @@ fn set_autostart(on: bool) -> std::io::Result<()> {
             _ => Ok(()),
         };
     }
-    // An AppImage runs from a folder that is gone after it quits.
-    let exe = match std::env::var_os("APPIMAGE") {
-        Some(file) => PathBuf::from(file),
-        None => std::env::current_exe()?,
-    };
+    let exe = host::own_program()?;
     // Inside quotes, these need a backslash in a desktop file.
     let mut quoted = String::new();
     for c in exe.to_string_lossy().chars() {
@@ -373,6 +370,9 @@ fn preferences(state: &Rc<State>, window: &adw::ApplicationWindow) {
     });
     group.add(&keep);
     group.add(&login);
+    if gamemode::is_installed() {
+        group.add(&gamemode::row());
+    }
     let tray = adw::SwitchRow::builder().title("Tray Icon").active(state.settings().tray).build();
     let st = state.clone();
     tray.connect_active_notify(move |r| {

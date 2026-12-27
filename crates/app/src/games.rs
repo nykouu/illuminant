@@ -262,7 +262,7 @@ fn open(state: &Rc<State>, parent: &impl IsA<gtk::Widget>) {
 }
 
 /// Does something slow when switched, and goes back if that fails.
-fn slow_switch<F>(row: &adw::SwitchRow, act: impl Fn(bool) -> F + 'static)
+pub fn slow_switch<F>(row: &adw::SwitchRow, act: impl Fn(bool) -> F + 'static)
 where
     F: std::future::Future<Output = Result<(), String>> + 'static,
 {

@@ -40,6 +40,12 @@ released.
 `illuminant --background` starts the lights without a window. Settings are in
 `~/.config/illuminant/settings.json`.
 
+### Game Mode
+
+On systems with Steam's Game Mode, Preferences has "Start in Game Mode". It adds
+a service for your user that starts the lights with the session, without a
+window. Set everything up in desktop mode; Game Mode uses the same settings.
+
 ## OpenRGB
 
 `openrgb/` builds OpenRGB 1.1 as a plain server, without its windows and Qt.
@@ -78,6 +84,10 @@ follow. How Illuminant sees the screen depends on the desktop:
 - GNOME, KDE and the rest: through the desktop's screen sharing, which asks
   once and then remembers. It shows its sharing indicator meanwhile. Needs
   GStreamer's PipeWire plugin, which the Flatpak and AppImage have
+- Steam's Game Mode on SteamOS, Bazzite and others: from gamescope's own video
+  stream, without asking. Steam's recording and Remote Play use the same stream.
+  If Illuminant is there first, they get the screen's full size. New, and not
+  yet tried on such a system
 
 Only a 48 by 36 pixel version of the picture is kept, in memory, and nothing is
 saved or sent anywhere except as colors to your lights. Nothing is looked at

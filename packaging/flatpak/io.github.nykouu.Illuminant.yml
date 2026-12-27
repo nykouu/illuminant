@@ -15,6 +15,8 @@ finish-args:
   - --device=all
   # Music effects listen to what is played
   - --socket=pulseaudio
+  # Screen effect in Game Mode: gamescope offers its picture there
+  - --filesystem=xdg-run/pipewire-0
   # Tray icon
   - --talk-name=org.kde.StatusNotifierWatcher
   # Runs commands on the system: the password prompt for device access, and
