@@ -36,6 +36,10 @@ the same version, builds and tests every package, and adds them to the release
 with `SHA256SUMS`. The release notes are `docs/releases/<version>.md` if it
 exists, otherwise the one-line summary.
 
+The jobs run in fresh containers through `ci/in-image.sh`, which tries several
+registries for each system's image, because any of them refuses GitHub's
+machines at times. Only the Flatpak job depends on a single one (ghcr.io).
+
 To try a change without releasing, push it to a branch or run **Packages**
 from the Actions tab. The packages are then on the run's page.
 
